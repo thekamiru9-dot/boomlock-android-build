@@ -1,15 +1,25 @@
-﻿/[Ll]ibrary/
+# Unity generated
+/[Ll]ibrary/
 /[Tt]emp/
 /[Oo]bj/
 /[Bb]uild/
 /[Bb]uilds/
 /[Ll]ogs/
 /[Uu]ser[Ss]ettings/
-/[Kk]eystores/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/Keystores/
 *.keystore
 *.jks
 *.apk
 *.aab
+*.ipa
 *.csproj
 *.sln
+*.user
+*.suo
+*.tmp
 .vs/
+.idea/
+.DS_Store
+Thumbs.db

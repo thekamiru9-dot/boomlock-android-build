@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
@@ -114,9 +115,93 @@ public class LevelMapEdgeFadeGraphic : MaskableGraphic
 }
 
 /// <summary>
-/// Oyuncu parmağıyla kaydırmaya başladığında otomatik odaklanma animasyonunu durdurur.
+/// Haritanın en alt kenarında (Seviye 1 altı) keskin sınırı ve arka plan boşluğunu tamamen
+/// yok eden, doku ayırmayan (zero-GC) çok katmanlı pofuduk pastel bulut silikleşme grafiği.
 /// </summary>
-public class LevelMapScrollDragRelay : MonoBehaviour, IBeginDragHandler
+[RequireComponent(typeof(CanvasRenderer))]
+public class LevelMapBottomCloudGraphic : MaskableGraphic
+{
+    private const int Segments = 64;
+
+    protected override void Awake()
+    {
+        base.Awake();
+        raycastTarget = false;
+    }
+
+    protected override void OnPopulateMesh(VertexHelper vh)
+    {
+        vh.Clear();
+        Rect r = rectTransform.rect;
+        if (r.width <= 1f || r.height <= 1f)
+        {
+            return;
+        }
+
+        // 4 katmanlı pofuduk pastel bulut örtüsü (arkadan öne: sis -> açık gök -> krem -> yoğun beyaz)
+        AddCloudLayer(vh, r, 0.72f, 0.24f, 3.0f, 0.35f, new Color(0.92f, 0.965f, 1.00f, 0.44f));
+        AddCloudLayer(vh, r, 0.56f, 0.25f, 4.5f, 1.25f, new Color(0.945f, 0.978f, 1.00f, 0.70f));
+        AddCloudLayer(vh, r, 0.42f, 0.23f, 6.0f, 2.40f, new Color(0.980f, 0.992f, 1.00f, 0.88f));
+        AddCloudLayer(vh, r, 0.28f, 0.19f, 7.5f, 0.85f, new Color(1.000f, 1.000f, 1.000f, 0.98f));
+    }
+
+    private static void AddCloudLayer(
+        VertexHelper vh,
+        Rect r,
+        float baseHeightRatio,
+        float billowAmpRatio,
+        float lobeCycles,
+        float phase,
+        Color tint)
+    {
+        int baseVert = vh.currentVertCount;
+        float y0 = r.yMin;
+        float h = r.height;
+
+        Color c0 = tint;
+        Color c1 = new Color(tint.r, tint.g, tint.b, tint.a * 0.88f);
+        Color c2 = new Color(tint.r, tint.g, tint.b, tint.a * 0.38f);
+        Color c3 = new Color(tint.r, tint.g, tint.b, 0f);
+
+        for (int i = 0; i <= Segments; i++)
+        {
+            float u = i / (float)Segments;
+            float x = Mathf.LerpUnclamped(r.xMin, r.xMax, u);
+
+            // Yumuşak pofuduk bulut tepeleri (birden fazla harmoniğin pürüzsüz birleşimi)
+            float primary = Mathf.Abs(Mathf.Sin(u * Mathf.PI * lobeCycles + phase));
+            float secondary = 0.5f + 0.5f * Mathf.Sin(u * Mathf.PI * (lobeCycles * 0.5f + 1f) - phase * 0.7f);
+            float billow = primary * 0.72f + secondary * 0.28f;
+            float crestH = h * Mathf.Clamp01(baseHeightRatio + billowAmpRatio * billow);
+
+            vh.AddVert(new Vector3(x, y0, 0f), c0, Vector2.zero);
+            vh.AddVert(new Vector3(x, y0 + crestH * 0.45f, 0f), c1, Vector2.zero);
+            vh.AddVert(new Vector3(x, y0 + crestH * 0.80f, 0f), c2, Vector2.zero);
+            vh.AddVert(new Vector3(x, y0 + crestH, 0f), c3, Vector2.zero);
+
+            if (i == 0)
+            {
+                continue;
+            }
+
+            int colPrev = baseVert + (i - 1) * 4;
+            int colCurr = baseVert + i * 4;
+            for (int band = 0; band < 3; band++)
+            {
+                int a = colPrev + band;
+                int b = colCurr + band;
+                vh.AddTriangle(a, b, b + 1);
+                vh.AddTriangle(b + 1, a + 1, a);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Oyuncu parmağıyla kaydırmaya veya PC'de fare tekerleğiyle gezinmeye başladığında
+/// otomatik odaklanma animasyonunu durdurur.
+/// </summary>
+public class LevelMapScrollDragRelay : MonoBehaviour, IBeginDragHandler, IScrollHandler
 {
     private LevelMapController owner;
 
@@ -126,6 +211,14 @@ public class LevelMapScrollDragRelay : MonoBehaviour, IBeginDragHandler
     }
 
     public void OnBeginDrag(PointerEventData eventData)
+    {
+        if (owner != null)
+        {
+            owner.CancelAutoScroll();
+        }
+    }
+
+    public void OnScroll(PointerEventData eventData)
     {
         if (owner != null)
         {
@@ -264,6 +357,8 @@ public class LevelMapController : MonoBehaviour
     private ScrollRect scrollRect;
     private RectTransform viewportRect;
     private RectTransform contentRect;
+    private RectTransform bottomCloudBankRect;
+    private float lastSyncedBottomCloudWidth = -1f;
     private RectTransform parallaxContent;
     private Transform landmarksLayerTransform;
     private LevelMapBiomeBackdropGraphic backdropGraphic;
@@ -271,6 +366,12 @@ public class LevelMapController : MonoBehaviour
     private LevelMapPlanetaryTerrain planetaryTerrain;
 
     public LevelMapPlanetaryTerrain PlanetaryTerrain => planetaryTerrain;
+
+    /// <summary>
+    /// Haritada açık bir seviye düğümüne veya alt "OYNA · X" butonuna tıklandığında tetiklenir.
+    /// Dinleyici varsa seviye başlangıç onay pop-up'ı açılır; yoksa doğrudan seviye başlatılır.
+    /// </summary>
+    public event Action<int> OnLevelStartRequested;
 
     // Çapraz geçişli (cross-fade) paralaks biyom dünya arka planı ve okunabilirlik tülü
     private Image backdropImageA;
@@ -504,6 +605,74 @@ public class LevelMapController : MonoBehaviour
         isAutoScrolling = false;
     }
 
+    /// <summary>
+    /// PC / Unity Editor'de fiziksel fare tekerleği adımını Input System (Mouse.current.scroll)
+    /// veya yedek Legacy Input üzerinden doğrudan, sıfır tahsisatla ve işletim sisteminden bağımsız okur.
+    /// Yukarı tekerlek (+), aşağı tekerlek (-) adım döndürür.
+    /// </summary>
+    public static float ReadMouseWheelSteps()
+    {
+        float rawY = 0f;
+#if ENABLE_INPUT_SYSTEM
+        UnityEngine.InputSystem.Mouse mouse = UnityEngine.InputSystem.Mouse.current;
+#if UNITY_EDITOR || UNITY_STANDALONE
+        // Unity Editor Device Simulator fiziksel Mouse cihazını pasif bırakabildiği için
+        // PC/Editor testinde fare tekerleğinin her zaman okunmasını garanti altına al
+        if (mouse != null && !mouse.enabled)
+        {
+            UnityEngine.InputSystem.InputSystem.EnableDevice(mouse);
+        }
+#endif
+        if (mouse != null)
+        {
+            rawY = mouse.scroll.ReadValue().y;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if (Mathf.Approximately(rawY, 0f))
+        {
+            rawY = Input.mouseScrollDelta.y;
+        }
+#endif
+        if (Mathf.Abs(rawY) < 0.001f)
+        {
+            return 0f;
+        }
+
+        // Windows InputSystem tık başına ±120, trackpad/legacy ise ±1..±3 döndürebilir
+        return Mathf.Abs(rawY) > 10f
+            ? Mathf.Clamp(rawY / 120f, -4f, 4f)
+            : Mathf.Clamp(rawY, -4f, 4f);
+    }
+
+    /// <summary>
+    /// Dikey ScrollRect içeriğini fiziksel fare tekerleği adımıyla (0..1 sınırları içinde) kaydırır.
+    /// </summary>
+    public static bool ApplyMouseWheelToScrollRect(ScrollRect targetScroll, float pixelsPerNotch)
+    {
+        if (targetScroll == null || targetScroll.content == null || targetScroll.viewport == null)
+        {
+            return false;
+        }
+
+        float wheelSteps = ReadMouseWheelSteps();
+        if (Mathf.Abs(wheelSteps) < 0.001f)
+        {
+            return false;
+        }
+
+        float scrollable = targetScroll.content.rect.height - targetScroll.viewport.rect.height;
+        if (scrollable <= 1f)
+        {
+            return false;
+        }
+
+        targetScroll.StopMovement();
+        float deltaNorm = (wheelSteps * pixelsPerNotch) / scrollable;
+        targetScroll.verticalNormalizedPosition = Mathf.Clamp01(targetScroll.verticalNormalizedPosition + deltaNorm);
+        return true;
+    }
+
     private void Update()
     {
         if (!isBuilt)
@@ -517,6 +686,15 @@ public class LevelMapController : MonoBehaviour
         {
             ScrollToLevelImmediate(pendingImmediateScrollLevel);
             pendingImmediateScrollLevel = -1;
+        }
+
+        // PC / Editor fiziksel fare tekerleği kaydırması (harita açıkken ve üstte modal yokken %100 garantili)
+        bool canWheelScroll = scrollRect != null
+            && (gameManager == null || gameManager.CurrentState == GameState.LevelMap)
+            && (GameUIManager.Instance == null || !GameUIManager.Instance.IsAnyBlockingModalOpen);
+        if (canWheelScroll && ApplyMouseWheelToScrollRect(scrollRect, 290f))
+        {
+            isAutoScrolling = false;
         }
 
         if (isAutoScrolling && scrollRect != null)
@@ -632,11 +810,11 @@ public class LevelMapController : MonoBehaviour
         scrollRect = scrollObj.AddComponent<ScrollRect>();
         scrollRect.horizontal = false;
         scrollRect.vertical = true;
-        scrollRect.movementType = ScrollRect.MovementType.Elastic;
-        scrollRect.elasticity = 0.08f;
+        scrollRect.movementType = ScrollRect.MovementType.Clamped;
         scrollRect.inertia = true;
         scrollRect.decelerationRate = 0.135f;
-        scrollRect.scrollSensitivity = 36f;
+        // Çift kaymayı önlemek için dahili OnScroll kapatılır; PC tekerleğini Update() doğrudan Mouse.current.scroll ile sürer
+        scrollRect.scrollSensitivity = 0f;
 
         LevelMapScrollDragRelay dragRelay = scrollObj.AddComponent<LevelMapScrollDragRelay>();
         dragRelay.Init(this);
@@ -816,9 +994,23 @@ public class LevelMapController : MonoBehaviour
             }
         }
 
+        // 3d. Dünya alt sınırında (Seviye 1 altı, y=0..275) pofuduk pastel bulut silikleşme örtüsü
+        GameObject bottomCloudObj = CreateUIObject("BottomCloudBank", contentObj.transform);
+        bottomCloudBankRect = bottomCloudObj.GetComponent<RectTransform>();
+        bottomCloudBankRect.anchorMin = new Vector2(0.5f, 0f);
+        bottomCloudBankRect.anchorMax = new Vector2(0.5f, 0f);
+        bottomCloudBankRect.pivot = new Vector2(0.5f, 0f);
+        bottomCloudBankRect.anchoredPosition = Vector2.zero;
+        bottomCloudBankRect.sizeDelta = new Vector2(1200f, 275f);
+        lastSyncedBottomCloudWidth = 1200f;
+        bottomCloudObj.AddComponent<LevelMapBottomCloudGraphic>();
+        // Zemin katmanının üstünde, kapı plakaları ve seviye düğümlerinin altında konumlandır
+        int cloudSibling = Mathf.Min(gatesLayer.transform.GetSiblingIndex(), nodesLayer.transform.GetSiblingIndex());
+        bottomCloudObj.transform.SetSiblingIndex(cloudSibling);
+
         // 4. Çentik/home-bar boşluğu olmadan tam ekran yumuşak kenar geçişleri
         BuildEdgeFadeOverlay(transform, true, 260f, 0.42f);
-        BuildEdgeFadeOverlay(transform, false, 310f, 0.56f);
+        BuildEdgeFadeOverlay(transform, false, 235f, 0.42f);
 
         // 5. Safe Area uyumlu yüzen (floating) pofuduk üst ve alt HUD kapsülleri/butonları
         GameObject mapHudSafeObj = CreateUIObject("MapHudSafeArea", transform);
@@ -2174,16 +2366,32 @@ public class LevelMapController : MonoBehaviour
             return;
         }
 
+        AudioFeedbackManager.Instance?.PlayTap();
         if (AudioFeedbackManager.Instance == null || AudioFeedbackManager.Instance.IsHapticsEnabled)
         {
             HapticsManager.PlayLight();
         }
-        gameManager?.StartLevel(level);
+        if (OnLevelStartRequested != null)
+        {
+            OnLevelStartRequested.Invoke(level);
+        }
+        else
+        {
+            gameManager?.StartLevel(level);
+        }
     }
 
     private void OnPlayCurrentUnlockedClicked()
     {
-        gameManager?.StartLevel(currentUnlockedLevel);
+        if (OnLevelStartRequested != null)
+        {
+            AudioFeedbackManager.Instance?.PlayTap();
+            OnLevelStartRequested.Invoke(currentUnlockedLevel);
+        }
+        else
+        {
+            gameManager?.StartLevel(currentUnlockedLevel);
+        }
     }
 
     private void OnFocusClicked()
@@ -2206,6 +2414,7 @@ public class LevelMapController : MonoBehaviour
         }
 
         isAutoScrolling = false;
+        scrollRect.StopMovement();
         scrollRect.verticalNormalizedPosition = ComputeNormalizedScrollForLevel(level);
     }
 
@@ -2224,11 +2433,6 @@ public class LevelMapController : MonoBehaviour
         }
 
         int idx = Mathf.Clamp(level - 1, 0, nodePositions.Count - 1);
-        if (level >= LevelProgressionData.TotalLevels && HasFull16WorldPanels(planetaryMapAssets))
-        {
-            // Seviye 100 odaklandığında hem 100. taş platform hem de final şatosunun tamamı aynı ekranda görünür.
-            return 1f;
-        }
         float centerFromBottom = nodePositions[idx].y;
         float desiredBottom = Mathf.Clamp(centerFromBottom - viewH * 0.42f, 0f, scrollable);
         // Alttan yukarı içerik: 0 = en alt (Seviye 1), 1 = en üst (Seviye 100)
@@ -2242,19 +2446,31 @@ public class LevelMapController : MonoBehaviour
             return;
         }
 
+        float viewW = viewportRect.rect.width;
         float viewH = viewportRect.rect.height;
         float scrollable = Mathf.Max(0f, contentTotalHeight - viewH);
         float normY = Mathf.Clamp01(scrollRect.verticalNormalizedPosition);
         float currentBottom = normY * scrollable;
 
-        // Seviye 100 final şatosuna yaklaşırken yumuşak sinematik zoom-out (1.00 -> 0.94)
-        if (contentRect != null && HasFull16WorldPanels(planetaryMapAssets))
+        // Harita ölçeğini her zaman tam 1.00 tut (sıçrama ve sağ/sol arka plan boşluğu asla oluşmaz)
+        if (contentRect != null && !Mathf.Approximately(contentRect.localScale.x, 1f))
         {
-            float summitT = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.955f, 1.0f, normY));
-            float targetScale = Mathf.Lerp(1f, 0.94f, summitT);
-            if (!Mathf.Approximately(contentRect.localScale.x, targetScale))
+            contentRect.localScale = Vector3.one;
+        }
+
+        // Geniş ekranlarda harita panelleri ve alt bulut örtüsü tam genişlik kaplasın (sıfır GC)
+        if (planetaryTerrain != null && planetaryTerrain.IsInitialized)
+        {
+            planetaryTerrain.SyncPanelWidthToViewport(viewW);
+        }
+
+        if (bottomCloudBankRect != null && viewW > 10f)
+        {
+            float targetCloudW = Mathf.Max(1200f, viewW + 24f);
+            if (Mathf.Abs(targetCloudW - lastSyncedBottomCloudWidth) > 0.5f)
             {
-                contentRect.localScale = new Vector3(targetScale, targetScale, 1f);
+                lastSyncedBottomCloudWidth = targetCloudW;
+                bottomCloudBankRect.sizeDelta = new Vector2(targetCloudW, 275f);
             }
         }
 

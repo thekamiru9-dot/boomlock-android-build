@@ -80,6 +80,9 @@ public class GameManager : MonoBehaviour
     private int lastScoreGained;
     private float comboTimer;
     private float remainingTime;
+    private bool hasStartedTimer;
+    private int modalFreezeCount;
+    public bool IsModalFrozen => modalFreezeCount > 0;
     private float levelTransitionTimer;
 
     public GameState CurrentState => currentState;
@@ -98,6 +101,7 @@ public class GameManager : MonoBehaviour
     public int CurrentLevel => currentLevel;
     public int CurrentCombo => currentCombo;
     public float RemainingTime => remainingTime;
+    public bool HasStartedTimer => hasStartedTimer;
     public int RemainingDataNodes => bridgePuzzleManager != null ? bridgePuzzleManager.RemainingDataNodeCount : 0;
 
     public event Action<GameState> OnGameStateChanged;
@@ -189,6 +193,7 @@ public class GameManager : MonoBehaviour
     {
         if (bridgePuzzleManager != null)
         {
+            bridgePuzzleManager.OnPlayerBoardAction += NotifyPlayerFirstMove;
             bridgePuzzleManager.OnDataNodeDestroyed += HandleDataNodeDestroyed;
             bridgePuzzleManager.OnLockedDataCracked += HandleLockedDataCracked;
             bridgePuzzleManager.OnHazardTriggered += HandleHazardTriggered;
@@ -202,6 +207,7 @@ public class GameManager : MonoBehaviour
     {
         if (bridgePuzzleManager != null)
         {
+            bridgePuzzleManager.OnPlayerBoardAction -= NotifyPlayerFirstMove;
             bridgePuzzleManager.OnDataNodeDestroyed -= HandleDataNodeDestroyed;
             bridgePuzzleManager.OnLockedDataCracked -= HandleLockedDataCracked;
             bridgePuzzleManager.OnHazardTriggered -= HandleHazardTriggered;
@@ -222,6 +228,8 @@ public class GameManager : MonoBehaviour
             bridgePuzzleManager.SetupLevel(currentLevel);
         }
 
+        hasStartedTimer = false;
+        modalFreezeCount = 0;
         remainingTime = GetDurationForLevel(currentLevel);
         NotifyAllUI();
 
@@ -237,12 +245,12 @@ public class GameManager : MonoBehaviour
 
     private void Update()
     {
-        if (currentState == GameState.Playing)
+        if (currentState == GameState.Playing && modalFreezeCount <= 0)
         {
             float dt = Time.deltaTime;
 
-            // Süre sayacı
-            if (remainingTime > 0f)
+            // Süre sayacı (oyuncu tahtada ilk hamlesini yapana kadar sabit bekler)
+            if (hasStartedTimer && remainingTime > 0f)
             {
                 remainingTime = Mathf.Max(0f, remainingTime - dt);
                 OnTimeChanged?.Invoke(remainingTime);
@@ -276,12 +284,28 @@ public class GameManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Oyuncu tahtada ilk hamlesini/hareketini yaptığında geri sayım süresini başlatır (idempotent).
+    /// </summary>
+    public void NotifyPlayerFirstMove()
+    {
+        if (currentState != GameState.Playing || hasStartedTimer)
+        {
+            return;
+        }
+
+        hasStartedTimer = true;
+        OnTimeChanged?.Invoke(remainingTime);
+    }
+
+    /// <summary>
     /// Seviye haritası ekranını açar ve tahta girişini devre dışı bırakır.
     /// </summary>
     public void OpenLevelMap()
     {
         AudioFeedbackManager.Instance?.PlayTap();
         previousState = GameState.LevelMap;
+        hasStartedTimer = false;
+        modalFreezeCount = 0;
         levelTransitionTimer = 0f;
 
         if (bridgePuzzleManager != null)
@@ -317,9 +341,12 @@ public class GameManager : MonoBehaviour
         isNewRecordThisRun = false;
         lastLevelStarsEarned = 0;
         lastLevelScoreEarned = 0;
+        lastLevelCoinsEarned = 0;
         lastScoreGained = 0;
         comboTimer = 0f;
         levelTransitionTimer = 0f;
+        hasStartedTimer = false;
+        modalFreezeCount = 0;
         remainingTime = GetDurationForLevel(currentLevel);
 
         if (blockSpawner != null && blockSpawner.gameObject.activeInHierarchy)
@@ -352,6 +379,36 @@ public class GameManager : MonoBehaviour
     public void RestartCurrentLevel()
     {
         StartLevel(currentLevel);
+    }
+
+    /// <summary>
+    /// Oyun içi onay penceresi açıkken GameState'i Paused yapmadan (PausePanel açmadan)
+    /// geri sayımı ve tahta girişini duraklatır; hasStartedTimer durumunu korur.
+    /// </summary>
+    public void PushModalFreeze()
+    {
+        modalFreezeCount++;
+        if (modalFreezeCount == 1 && currentState == GameState.Playing && bridgePuzzleManager != null)
+        {
+            bridgePuzzleManager.SetInputEnabled(false);
+        }
+    }
+
+    /// <summary>
+    /// Oyun içi onay penceresi kapandığında dondurma sayacını düşürür ve gerekirse tahta girişini geri açar.
+    /// </summary>
+    public void PopModalFreeze()
+    {
+        if (modalFreezeCount <= 0)
+        {
+            return;
+        }
+
+        modalFreezeCount--;
+        if (modalFreezeCount == 0 && currentState == GameState.Playing && bridgePuzzleManager != null)
+        {
+            bridgePuzzleManager.SetInputEnabled(true);
+        }
     }
 
     /// <summary>
@@ -408,9 +465,12 @@ public class GameManager : MonoBehaviour
         currentLevel = 1;
         currentCombo = 0;
         isNewRecordThisRun = false;
+        lastLevelCoinsEarned = 0;
         lastScoreGained = 0;
         comboTimer = 0f;
         levelTransitionTimer = 0f;
+        hasStartedTimer = false;
+        modalFreezeCount = 0;
         remainingTime = GetDurationForLevel(currentLevel);
 
         if (bridgePuzzleManager != null)
@@ -602,6 +662,9 @@ public class GameManager : MonoBehaviour
             return;
         }
 
+        // Tehlike teması oyuncunun ilk hamlesiyse süreyi başlat
+        NotifyPlayerFirstMove();
+
         currentCombo = 0;
         comboTimer = 0f;
 
@@ -616,6 +679,7 @@ public class GameManager : MonoBehaviour
         if (remainingTime <= 0f)
         {
             TriggerGameOver();
+            return;
         }
     }
 
@@ -660,16 +724,24 @@ public class GameManager : MonoBehaviour
 
         SetState(GameState.LevelComplete);
         AudioFeedbackManager.Instance?.PlayLevelComplete();
-        OnStatusMessage?.Invoke($"BAĞLANTI TAMAM! +{lastLevelCoinsEarned} PRİZMA");
+        OnStatusMessage?.Invoke(lastLevelCoinsEarned > 0
+            ? $"BAĞLANTI TAMAM! +{lastLevelCoinsEarned} PRİZMA"
+            : "BAĞLANTI TAMAM!");
+        AdMobManager.RecordWinAndTryShowAd();
     }
 
     /// <summary>
-    /// Kazanılan yıldız sayısına göre bölüm sonu Prizma ödülünü hesaplar.
+    /// Kazanılan yıldız sayısına göre bölüm sonu Prizma ödülünü yıldız farkı (delta) kuralıyla hesaplar.
     /// İlk geçişte tam yıldız ödülü (1★: 15, 2★: 30, 3★: 50, Boss ilk geçiş +15),
-    /// yıldız yükseltmede fark ödülü, zaten geçilmiş bölüm tekrarında dengeli tekrar bonusu verir.
+    /// yıldız yükseltmede yalnızca aradaki farkı verir; aynı veya daha düşük yıldızlı tekrarlarda 0 Prizma verir.
     /// </summary>
     public static int CalculateLevelClearCoins(int level, int earnedStars, int previousBestStars)
     {
+        if (earnedStars <= 0 || level < 1 || level > LevelProgressionData.TotalLevels)
+        {
+            return 0;
+        }
+
         int clampedStars = Mathf.Clamp(earnedStars, 1, 3);
         int prevClamped = Mathf.Clamp(previousBestStars, 0, 3);
 
@@ -677,7 +749,7 @@ public class GameManager : MonoBehaviour
         {
             int newTierCoins = GetStarTierCoins(clampedStars);
             int prevTierCoins = GetStarTierCoins(prevClamped);
-            int reward = Mathf.Max(10, newTierCoins - prevTierCoins);
+            int reward = Mathf.Max(0, newTierCoins - prevTierCoins);
 
             bool isFirstBossClear = prevClamped == 0 && (level % 15 == 0 || level == LevelProgressionData.TotalLevels);
             if (isFirstBossClear)
@@ -688,13 +760,8 @@ public class GameManager : MonoBehaviour
             return reward;
         }
 
-        // Aynı veya daha düşük yıldızla tekrar geçişlerde ekonomiyi bozmayan motive edici mini ödül
-        switch (clampedStars)
-        {
-            case 3: return 12;
-            case 2: return 8;
-            default: return 5;
-        }
+        // Aynı veya daha düşük yıldızla tekrar geçişlerde Prizma verilmez (anti-farming)
+        return 0;
     }
 
     private static int GetStarTierCoins(int stars)
@@ -710,6 +777,11 @@ public class GameManager : MonoBehaviour
 
     private void TriggerGameOver()
     {
+        if (currentState != GameState.Playing)
+        {
+            return;
+        }
+
         if (bridgePuzzleManager != null)
         {
             bridgePuzzleManager.SetInputEnabled(false);
@@ -719,6 +791,7 @@ public class GameManager : MonoBehaviour
         SetState(GameState.GameOver);
         AudioFeedbackManager.Instance?.PlayGameOver();
         OnStatusMessage?.Invoke("SÜRE DOLDU!");
+        AdMobManager.RecordLossAndTryShowAd();
     }
 
     private void AddScore(int amount)

@@ -11,11 +11,12 @@ public class OutOfLivesModalPresenter : MonoBehaviour
     private const float ReferenceHeight = 1280f;
     private const float CardTopAnchorY = 0.925f;
     private const float OpenAnimDuration = 0.24f;
-    private const float StatusBannerDuration = 3.8f;
     private const float ButtonPPU = 1.65f;
     private const float CushionPPU = 1.65f;
-    private const float PackRowHeight = 162f;
+    private const float PackRowHeight = 152f;
     private const float PackSpacing = 10f;
+    private const float ScrollBottomInset = 34f;
+    private const int NoticeSortingOrder = 500;
 
     private static readonly CultureInfo TurkishCulture =
         CultureInfo.GetCultureInfo("tr-TR");
@@ -229,11 +230,17 @@ public class OutOfLivesModalPresenter : MonoBehaviour
     private Image fullRefillBtnImage;
     private TextMeshProUGUI fullRefillBtnLabel;
 
-    private GameObject noticeBannerObj;
-    private Image noticeBannerFill;
-    private Image noticeBannerAccent;
-    private TextMeshProUGUI noticeBannerText;
-    private float noticeBannerTimer;
+    private GameObject noticeModalRoot;
+    private Canvas noticeModalCanvas;
+    private RectTransform noticeCardTransform;
+    private Image noticeHeroHalo;
+    private Image noticeHeroIcon;
+    private TextMeshProUGUI noticeTitleText;
+    private TextMeshProUGUI noticeBodyText;
+    private Button noticeActionBtn;
+    private Image noticeActionImg;
+    private TextMeshProUGUI noticeActionLabel;
+    private bool noticeIsPrismPrompt;
 
     private Sprite puffyEmeraldSprite;
     private Sprite puffyBlueSprite;
@@ -253,6 +260,11 @@ public class OutOfLivesModalPresenter : MonoBehaviour
     private Sprite heartFullSprite;
     private Sprite heartEmptySprite;
     private Sprite heartBrokenSprite;
+    private Sprite closeButton3dSprite;
+    private Image mainCloseImage;
+    private GameObject mainCloseGlyphObj;
+    private Image noticeCloseImage;
+    private GameObject noticeCloseGlyphObj;
 
     private Texture2D porcelainTex;
     private Sprite porcelainSprite;
@@ -367,6 +379,46 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         if (chest != null) packCoinsChestSprite = chest;
 
         RefreshAssignedSprites();
+    }
+
+    public void ApplyCloseButtonSprite(Sprite close3d)
+    {
+        if (close3d != null)
+        {
+            closeButton3dSprite = close3d;
+        }
+        ApplyCloseButtonVisual(mainCloseImage, mainCloseGlyphObj);
+        ApplyCloseButtonVisual(noticeCloseImage, noticeCloseGlyphObj);
+    }
+
+    private Sprite ResolveCloseButton3dSprite()
+    {
+        if (closeButton3dSprite != null) return closeButton3dSprite;
+        if (GameUIManager.Instance != null && GameUIManager.Instance.CloseButton3dSprite != null)
+        {
+            closeButton3dSprite = GameUIManager.Instance.CloseButton3dSprite;
+            return closeButton3dSprite;
+        }
+        return null;
+    }
+
+    private void ApplyCloseButtonVisual(Image img, GameObject fallbackGlyph)
+    {
+        if (img == null) return;
+        Sprite close3d = ResolveCloseButton3dSprite();
+        if (close3d != null)
+        {
+            img.sprite = close3d;
+            img.type = Image.Type.Simple;
+            img.preserveAspect = true;
+            img.color = Color.white;
+            if (fallbackGlyph != null) fallbackGlyph.SetActive(false);
+        }
+        else
+        {
+            ApplyGlossySprite(img, null, CoralFallback, true);
+            if (fallbackGlyph != null) fallbackGlyph.SetActive(true);
+        }
     }
 
     public void Show(Transform canvasRoot)
@@ -559,12 +611,17 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         RefreshLabels();
     }
 
+    public bool IsOpen => modalRoot != null && modalRoot.activeInHierarchy;
+
     private void Update()
     {
         if (modalRoot == null || !modalRoot.activeInHierarchy)
         {
             return;
         }
+
+        ScrollRect activeWheelScroll = isCoinsMode ? coinsScrollRect : livesScrollRect;
+        LevelMapController.ApplyMouseWheelToScrollRect(activeWheelScroll, 145f);
 
         UpdateDesignScale();
 
@@ -591,16 +648,6 @@ public class OutOfLivesModalPresenter : MonoBehaviour
 
         heroHaloImage.rectTransform.localScale =
             new Vector3(haloPulse, haloPulse, 1f);
-
-        if (noticeBannerTimer > 0f)
-        {
-            noticeBannerTimer = Mathf.Max(0f, noticeBannerTimer - dt);
-
-            if (noticeBannerTimer <= 0f)
-            {
-                HideNoticeBanner();
-            }
-        }
 
         if (!isCoinsMode)
         {
@@ -701,6 +748,8 @@ public class OutOfLivesModalPresenter : MonoBehaviour
 
         designContainer.localScale =
             new Vector3(scale, scale, 1f);
+
+        SyncNoticeCardScale();
     }
 
     private void ResetActiveScrollToTop()
@@ -1100,6 +1149,53 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             return;
         }
 
+        if (DailyRewardSystem.GetPrismCoins() < LivesSystem.SingleLifeCostCoins)
+        {
+            AudioFeedbackManager.Instance?.PlayTap();
+            HapticsManager.PlayWarning();
+
+            ShowNoticeBanner(
+                $"{LivesSystem.SingleLifeCostCoins} Prizma gerekli.",
+                BannerWarnBg,
+                BannerWarnBorder,
+                BannerWarnInk,
+                showPrismAction: true);
+            return;
+        }
+
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.ShowConfirmModal(new ConfirmModalRequest
+            {
+                Title = "EMİN MİSİN?",
+                Message = $"\"+1 CAN\" için {LivesSystem.SingleLifeCostCoins} Prizma\nharcamak istiyor musun?",
+                Callout = $"{LivesSystem.SingleLifeCostCoins} PRİZMA",
+                IsWarningCallout = false,
+                CalloutIcon = ConfirmCalloutIcon.PrismCoin,
+                CancelLabel = "VAZGEÇ",
+                ConfirmLabel = "SATIN AL",
+                Style = ConfirmModalStyle.Purchase,
+                OnConfirm = ExecuteBuySingleLife
+            });
+            return;
+        }
+
+        ExecuteBuySingleLife();
+    }
+
+    private void ExecuteBuySingleLife()
+    {
+        if (LivesSystem.GetLives() >= LivesSystem.MaxLives)
+        {
+            ShowNoticeBanner(
+                "Tüm canların zaten dolu!",
+                BannerSuccessBg,
+                BannerSuccessBorder,
+                BannerSuccessInk);
+            RefreshLabels();
+            return;
+        }
+
         if (LivesSystem.TryBuySingleLifeWithCoins())
         {
             AudioFeedbackManager.Instance?.PlayTimeBonus();
@@ -1119,10 +1215,11 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             HapticsManager.PlayWarning();
 
             ShowNoticeBanner(
-                $"Yetersiz Prizma! {LivesSystem.SingleLifeCostCoins} Prizma gerekli.",
+                $"{LivesSystem.SingleLifeCostCoins} Prizma gerekli.",
                 BannerWarnBg,
                 BannerWarnBorder,
-                BannerWarnInk);
+                BannerWarnInk,
+                showPrismAction: true);
         }
     }
 
@@ -1138,6 +1235,53 @@ public class OutOfLivesModalPresenter : MonoBehaviour
                 BannerSuccessBorder,
                 BannerSuccessInk);
 
+            return;
+        }
+
+        if (DailyRewardSystem.GetPrismCoins() < LivesSystem.RefillCostCoins)
+        {
+            AudioFeedbackManager.Instance?.PlayTap();
+            HapticsManager.PlayWarning();
+
+            ShowNoticeBanner(
+                $"{LivesSystem.RefillCostCoins} Prizma gerekli.",
+                BannerWarnBg,
+                BannerWarnBorder,
+                BannerWarnInk,
+                showPrismAction: true);
+            return;
+        }
+
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.ShowConfirmModal(new ConfirmModalRequest
+            {
+                Title = "EMİN MİSİN?",
+                Message = $"\"5 CAN (TAM)\" için {LivesSystem.RefillCostCoins} Prizma\nharcamak istiyor musun?",
+                Callout = $"{LivesSystem.RefillCostCoins} PRİZMA",
+                IsWarningCallout = false,
+                CalloutIcon = ConfirmCalloutIcon.PrismCoin,
+                CancelLabel = "VAZGEÇ",
+                ConfirmLabel = "SATIN AL",
+                Style = ConfirmModalStyle.Purchase,
+                OnConfirm = ExecuteRefillFull
+            });
+            return;
+        }
+
+        ExecuteRefillFull();
+    }
+
+    private void ExecuteRefillFull()
+    {
+        if (LivesSystem.GetLives() >= LivesSystem.MaxLives)
+        {
+            ShowNoticeBanner(
+                "Tüm canların zaten dolu!",
+                BannerSuccessBg,
+                BannerSuccessBorder,
+                BannerSuccessInk);
+            RefreshLabels();
             return;
         }
 
@@ -1160,14 +1304,43 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             HapticsManager.PlayWarning();
 
             ShowNoticeBanner(
-                $"Yetersiz Prizma! {LivesSystem.RefillCostCoins} Prizma gerekli.",
+                $"{LivesSystem.RefillCostCoins} Prizma gerekli.",
                 BannerWarnBg,
                 BannerWarnBorder,
-                BannerWarnInk);
+                BannerWarnInk,
+                showPrismAction: true);
         }
     }
 
     private void OnIapPackClicked(string productId)
+    {
+        if (string.IsNullOrEmpty(productId))
+        {
+            return;
+        }
+
+        GetIapDisplayMeta(productId, out string packTitle, out string priceLabel);
+
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.ShowConfirmModal(new ConfirmModalRequest
+            {
+                Title = "EMİN MİSİN?",
+                Message = $"\"{packTitle}\" paketini\nsatın almak istiyor musun?",
+                Callout = priceLabel,
+                IsWarningCallout = false,
+                CancelLabel = "VAZGEÇ",
+                ConfirmLabel = "SATIN AL",
+                Style = ConfirmModalStyle.Purchase,
+                OnConfirm = () => ExecuteIapPack(productId)
+            });
+            return;
+        }
+
+        ExecuteIapPack(productId);
+    }
+
+    private void ExecuteIapPack(string productId)
     {
         if (string.IsNullOrEmpty(productId))
         {
@@ -1184,6 +1357,45 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             BannerInfoInk);
     }
 
+    private static void GetIapDisplayMeta(string productId, out string packTitle, out string priceLabel)
+    {
+        switch (productId)
+        {
+            case "boomlock_prism_250":
+                packTitle = "250 PRİZMA";
+                priceLabel = "19,99 TL";
+                break;
+            case "boomlock_prism_500":
+                packTitle = "500 PRİZMA";
+                priceLabel = "29,99 TL";
+                break;
+            case "boomlock_prism_1200":
+                packTitle = "1.200 PRİZMA";
+                priceLabel = "59,99 TL";
+                break;
+            case "boomlock_prism_3000":
+                packTitle = "3.000 PRİZMA";
+                priceLabel = "129,99 TL";
+                break;
+            case "boomlock_prism_6500":
+                packTitle = "6.500 PRİZMA";
+                priceLabel = "249,99 TL";
+                break;
+            case "boomlock_lives_1h":
+                packTitle = "SINIRSIZ CAN · 1 SAAT";
+                priceLabel = "39,99 TL";
+                break;
+            case "boomlock_lives_6h":
+                packTitle = "SINIRSIZ CAN · 6 SAAT";
+                priceLabel = "89,99 TL";
+                break;
+            default:
+                packTitle = "MAĞAZA PAKETİ";
+                priceLabel = string.Empty;
+                break;
+        }
+    }
+
     private void OnCloseClicked()
     {
         AudioFeedbackManager.Instance?.PlayTap();
@@ -1196,31 +1408,109 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         string message,
         Color fill,
         Color border,
-        Color ink)
+        Color ink,
+        bool showPrismAction = false)
     {
-        if (noticeBannerObj == null || noticeBannerText == null)
+        if (noticeModalRoot == null || noticeBodyText == null)
         {
             return;
         }
 
-        noticeBannerFill.color = fill;
-        noticeBannerAccent.color = border;
+        bool canShowPrismCta = showPrismAction && !isCoinsMode;
+        noticeIsPrismPrompt = canShowPrismCta;
 
-        noticeBannerText.color = ink;
-        noticeBannerText.text = message;
+        if (noticeTitleText != null)
+        {
+            if (canShowPrismCta)
+            {
+                noticeTitleText.text = "YETERSİZ PRİZMA!";
+            }
+            else if (ink == BannerSuccessInk)
+            {
+                noticeTitleText.text = "HAZIR!";
+            }
+            else
+            {
+                noticeTitleText.text = "BİLGİ";
+            }
+        }
 
-        noticeBannerObj.SetActive(true);
-        noticeBannerTimer = StatusBannerDuration;
+        if (noticeHeroIcon != null)
+        {
+            if (canShowPrismCta || ink == BannerInfoInk)
+            {
+                ApplyCoinArtwork(noticeHeroIcon);
+                if (noticeHeroHalo != null) noticeHeroHalo.color = GoldGlow;
+            }
+            else
+            {
+                ApplyHeartArtwork(noticeHeroIcon);
+                if (noticeHeroHalo != null) noticeHeroHalo.color = RoseGlow;
+            }
+        }
+
+        noticeBodyText.text = message;
+        noticeBodyText.color = canShowPrismCta ? TitleNavy : InkMuted;
+
+        if (noticeActionLabel != null)
+        {
+            noticeActionLabel.text = canShowPrismCta ? "PRİZMA AL" : "TAMAM";
+        }
+
+        if (noticeActionImg != null)
+        {
+            ApplyPuffyButtonSprite(
+                noticeActionImg,
+                canShowPrismCta ? PackButtonTheme.Emerald : PackButtonTheme.Blue,
+                false);
+        }
+
+        if (noticeModalCanvas != null)
+        {
+            noticeModalCanvas.overrideSorting = true;
+            noticeModalCanvas.sortingOrder = NoticeSortingOrder;
+        }
+
+        SyncNoticeCardScale();
+        noticeModalRoot.transform.SetAsLastSibling();
+        noticeModalRoot.SetActive(true);
     }
 
     private void HideNoticeBanner()
     {
-        noticeBannerTimer = 0f;
-
-        if (noticeBannerObj != null)
+        if (noticeModalRoot != null)
         {
-            noticeBannerObj.SetActive(false);
+            noticeModalRoot.SetActive(false);
         }
+    }
+
+    private void SyncNoticeCardScale()
+    {
+        if (noticeCardTransform != null && designContainer != null)
+        {
+            noticeCardTransform.localScale = designContainer.localScale;
+        }
+    }
+
+    private void OnNoticeActionClicked()
+    {
+        AudioFeedbackManager.Instance?.PlayTap();
+        HapticsManager.PlayLight();
+        bool goToCoins = noticeIsPrismPrompt;
+        HideNoticeBanner();
+
+        if (goToCoins)
+        {
+            Transform parent = modalRoot != null ? modalRoot.transform.parent : transform;
+            ShowCoinsTab(parent);
+        }
+    }
+
+    private void OnNoticeDismissClicked()
+    {
+        AudioFeedbackManager.Instance?.PlayTap();
+        HapticsManager.PlayLight();
+        HideNoticeBanner();
     }
 
     private void BuildModal(Transform parent)
@@ -1514,11 +1804,7 @@ public class OutOfLivesModalPresenter : MonoBehaviour
 
         Image closeImage = closeObj.AddComponent<Image>();
         closeImage.raycastTarget = true;
-
-        RegisterButtonVisual(
-            closeImage,
-            PackButtonTheme.Coral,
-            true);
+        mainCloseImage = closeImage;
 
         Shadow shadow = closeObj.AddComponent<Shadow>();
         shadow.effectColor = new Color(0.35f, 0.09f, 0.14f, 0.22f);
@@ -1552,6 +1838,8 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             81f);
 
         BlockBlastButtonLabelStyle.ApplyCrispShadow(glyph);
+        mainCloseGlyphObj = glyph.gameObject;
+        ApplyCloseButtonVisual(mainCloseImage, mainCloseGlyphObj);
     }
 
     private void BuildCoinsStoreView(
@@ -1578,7 +1866,7 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             "CoinsScrollArea",
             coinsViewRoot.transform,
             294f,
-            102f,
+            ScrollBottomInset,
             out coinsScrollRect);
 
         BuildPackRowCore(
@@ -1720,8 +2008,8 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         RectTransform content = CreateScrollablePackList(
             "LivesScrollArea",
             livesViewRoot.transform,
-            444f,
-            102f,
+            442f,
+            ScrollBottomInset,
             out livesScrollRect);
 
         BuildPackRowCore(
@@ -1744,7 +2032,7 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             content,
             font,
             "LifePack_Full",
-            "5 CAN (FULL)",
+            "5 CAN (TAM)",
             "Tüm canları doldur",
             string.Empty,
             $"{LivesSystem.RefillCostCoins} PRİZMA",
@@ -1943,7 +2231,7 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         scrollRect.elasticity = 0.1f;
         scrollRect.inertia = true;
         scrollRect.decelerationRate = 0.135f;
-        scrollRect.scrollSensitivity = 42f;
+        scrollRect.scrollSensitivity = 0f;
         scrollRect.viewport = viewport;
 
         GameObject contentObj = CreateUIObject(
@@ -1963,7 +2251,7 @@ public class OutOfLivesModalPresenter : MonoBehaviour
             contentObj.AddComponent<VerticalLayoutGroup>();
 
         layout.spacing = PackSpacing;
-        layout.padding = new RectOffset(5, 5, 5, 12);
+        layout.padding = new RectOffset(5, 5, 4, 18);
         layout.childAlignment = TextAnchor.UpperCenter;
         layout.childControlWidth = true;
         layout.childControlHeight = true;
@@ -2629,51 +2917,178 @@ public class OutOfLivesModalPresenter : MonoBehaviour
         Transform bodyParent,
         TMP_FontAsset font)
     {
-        noticeBannerFill = CreateCushion(
-            "InlineNoticeBanner",
-            bodyParent,
-            BannerInfoBg,
-            1.9f);
+        // Üst-orta kareye yakın saten-porselen uyarı kartı (sortingOrder=500, CANLAR modalının üstünde)
+        noticeModalRoot = CreateUIObject("StoreNoticeModal", modalRoot.transform);
+        StretchFull(noticeModalRoot.GetComponent<RectTransform>());
 
-        noticeBannerObj = noticeBannerFill.gameObject;
+        noticeModalCanvas = noticeModalRoot.AddComponent<Canvas>();
+        noticeModalCanvas.overrideSorting = true;
+        noticeModalCanvas.sortingOrder = NoticeSortingOrder;
+        noticeModalRoot.AddComponent<GraphicRaycaster>();
 
-        RectTransform banner = noticeBannerFill.rectTransform;
+        // Hafif karartma perdesi — dışına tıklayınca kapanır
+        GameObject scrimObj = CreateUIObject("NoticeScrim", noticeModalRoot.transform);
+        StretchFull(scrimObj.GetComponent<RectTransform>());
+        Image scrimImg = scrimObj.AddComponent<Image>();
+        scrimImg.color = new Color32(16, 37, 65, 118);
+        scrimImg.raycastTarget = true;
 
-        banner.anchorMin = new Vector2(0.5f, 0f);
-        banner.anchorMax = new Vector2(0.5f, 0f);
-        banner.pivot = new Vector2(0.5f, 0.5f);
-        banner.anchoredPosition = new Vector2(0f, 61f);
-        banner.sizeDelta = new Vector2(814f, 70f);
+        Button scrimBtn = scrimObj.AddComponent<Button>();
+        scrimBtn.targetGraphic = scrimImg;
+        scrimBtn.transition = Selectable.Transition.None;
+        scrimBtn.navigation = NoNavigation();
+        scrimBtn.onClick.AddListener(OnNoticeDismissClicked);
 
-        noticeBannerAccent = CreateCenteredImage(
-            "NoticeAccent",
-            banner,
-            ceramicDiscSprite,
-            BannerInfoBorder,
-            -366f,
-            1f,
-            20f,
-            20f);
+        // Safe Area içinde üst-orta konumlama (anchorY = 0.65 -> hemen göze çarpan üst-orta alan)
+        GameObject safeObj = CreateUIObject("NoticeSafeArea", noticeModalRoot.transform);
+        StretchFull(safeObj.GetComponent<RectTransform>());
+        safeObj.AddComponent<SafeAreaFitter>();
 
-        noticeBannerText = CreateLabel(
-            "NoticeText",
-            banner,
+        GameObject cardSlotObj = CreateUIObject("NoticeCardSlot", safeObj.transform);
+        noticeCardTransform = cardSlotObj.GetComponent<RectTransform>();
+        noticeCardTransform.anchorMin = new Vector2(0.5f, 0.65f);
+        noticeCardTransform.anchorMax = new Vector2(0.5f, 0.65f);
+        noticeCardTransform.pivot = new Vector2(0.5f, 0.5f);
+        noticeCardTransform.anchoredPosition = Vector2.zero;
+        noticeCardTransform.sizeDelta = new Vector2(700f, 560f);
+
+        // Güçlü yumuşak alt gölge
+        Image shadow = CreateCenteredImage(
+            "NoticeCardShadow",
+            noticeCardTransform,
+            softGlowSprite,
+            new Color32(12, 26, 48, 128),
+            0f,
+            -18f,
+            774f,
+            634f);
+        shadow.raycastTarget = false;
+
+        // Saten-porselen seramik kart gövdesi (boşluğa tıklayınca scrim tetiklenmez)
+        GameObject cardObj = CreateUIObject("NoticeCardBody", noticeCardTransform);
+        RectTransform cardRt = cardObj.GetComponent<RectTransform>();
+        StretchFull(cardRt);
+        Image cardImg = cardObj.AddComponent<Image>();
+        cardImg.sprite = porcelainSprite;
+        cardImg.type = Image.Type.Sliced;
+        cardImg.color = CardPorcelain;
+        cardImg.raycastTarget = true;
+
+        // Sağ üst 3B mercan yuvarlak X kapatma butonu
+        GameObject closeObj = CreateUIObject("NoticeCloseButton", cardRt);
+        RectTransform closeRt = closeObj.GetComponent<RectTransform>();
+        closeRt.anchorMin = Vector2.one;
+        closeRt.anchorMax = Vector2.one;
+        closeRt.pivot = new Vector2(0.5f, 0.5f);
+        closeRt.anchoredPosition = new Vector2(-60f, -58f);
+        closeRt.sizeDelta = new Vector2(92f, 92f);
+
+        Image closeImg = closeObj.AddComponent<Image>();
+        closeImg.raycastTarget = true;
+        noticeCloseImage = closeImg;
+
+        Button closeBtn = closeObj.AddComponent<Button>();
+        closeBtn.targetGraphic = closeImg;
+        closeBtn.transition = Selectable.Transition.None;
+        closeBtn.navigation = NoNavigation();
+        closeBtn.onClick.AddListener(OnNoticeDismissClicked);
+        closeObj.AddComponent<ButtonPressBounce>();
+
+        TextMeshProUGUI closeGlyph = CreateLabel(
+            "CloseGlyph",
+            closeRt,
+            "X",
+            font,
+            48f,
+            Color.white,
+            FontStyles.Bold);
+        ConfigureLabel(closeGlyph, 34f, 48f);
+        SetCenteredRect(closeGlyph.rectTransform, 0f, 3f, 70f, 70f);
+        BlockBlastButtonLabelStyle.ApplyCrispShadow(closeGlyph);
+        noticeCloseGlyphObj = closeGlyph.gameObject;
+        ApplyCloseButtonVisual(noticeCloseImage, noticeCloseGlyphObj);
+
+        // Üst merkez büyük 3B Altın Prizma / Kalp ikonu + yumuşak hale
+        noticeHeroHalo = CreateCenteredImage(
+            "NoticeHeroHalo",
+            cardRt,
+            softGlowSprite,
+            GoldGlow,
+            0f,
+            168f,
+            164f,
+            164f);
+        noticeHeroHalo.raycastTarget = false;
+
+        noticeHeroIcon = CreateCenteredImage(
+            "NoticeHeroIcon",
+            cardRt,
+            coin3dSprite != null ? coin3dSprite : fallbackCoinSprite,
+            Color.white,
+            0f,
+            168f,
+            122f,
+            122f);
+        noticeHeroIcon.preserveAspect = true;
+        noticeHeroIcon.raycastTarget = false;
+
+        // Başlık: YETERSİZ PRİZMA!
+        noticeTitleText = CreateLabel(
+            "NoticeTitle",
+            cardRt,
+            "YETERSİZ PRİZMA!",
+            font,
+            48f,
+            TitleNavy,
+            FontStyles.Bold);
+        ConfigureLabel(noticeTitleText, 32f, 50f);
+        SetCenteredRect(noticeTitleText.rectTransform, 0f, 58f, 560f, 70f);
+
+        // Vurgulu açıklama: 150 Prizma gerekli.
+        noticeBodyText = CreateLabel(
+            "NoticeBody",
+            cardRt,
             string.Empty,
             font,
-            25f,
-            BannerInfoInk,
+            38f,
+            TitleNavy,
             FontStyles.Bold);
+        noticeBodyText.textWrappingMode = TextWrappingModes.Normal;
+        noticeBodyText.enableAutoSizing = true;
+        noticeBodyText.fontSizeMin = 26f;
+        noticeBodyText.fontSizeMax = 40f;
+        noticeBodyText.alignment = TextAlignmentOptions.Center;
+        SetCenteredRect(noticeBodyText.rectTransform, 0f, -34f, 600f, 108f);
 
-        ConfigureLabel(noticeBannerText, 15f, 25f);
+        // Alt pofuduk 3B PRİZMA AL / TAMAM aksiyon butonu
+        GameObject ctaObj = CreateUIObject("NoticeActionButton", cardRt);
+        RectTransform ctaRt = ctaObj.GetComponent<RectTransform>();
+        SetCenteredRect(ctaRt, 0f, -178f, 446f, 118f);
 
-        StretchFull(
-            noticeBannerText.rectTransform,
-            58f,
-            28f,
-            9f,
-            5f);
+        noticeActionImg = ctaObj.AddComponent<Image>();
+        noticeActionImg.raycastTarget = true;
+        RegisterButtonVisual(noticeActionImg, PackButtonTheme.Emerald, false);
 
-        noticeBannerObj.SetActive(false);
+        noticeActionBtn = ctaObj.AddComponent<Button>();
+        noticeActionBtn.targetGraphic = noticeActionImg;
+        noticeActionBtn.transition = Selectable.Transition.None;
+        noticeActionBtn.navigation = NoNavigation();
+        noticeActionBtn.onClick.AddListener(OnNoticeActionClicked);
+        ctaObj.AddComponent<ButtonPressBounce>();
+
+        noticeActionLabel = CreateLabel(
+            "Label",
+            ctaRt,
+            "PRİZMA AL",
+            font,
+            42f,
+            Color.white,
+            FontStyles.Bold);
+        ConfigureLabel(noticeActionLabel, 28f, 44f);
+        StretchFull(noticeActionLabel.rectTransform, 18f, 18f, 10f, 4f);
+        BlockBlastButtonLabelStyle.ApplyCrispShadow(noticeActionLabel);
+
+        noticeModalRoot.SetActive(false);
     }
 
     private Image CreateCushion(

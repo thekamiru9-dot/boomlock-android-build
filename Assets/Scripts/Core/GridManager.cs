@@ -95,6 +95,7 @@ public class GridManager : MonoBehaviour
     public int Height => height;
     public float CellSize => cellSize;
     public float CellSpacing => cellSpacing;
+    public Sprite DataNodeSprite => dataNodeSprite;
 
     private void Awake()
     {
@@ -432,6 +433,9 @@ public class GridManager : MonoBehaviour
                 case CellType.DataNode:
                     if (skinSprites.dataNode != null) return skinSprites.dataNode;
                     break;
+                case CellType.LockedDataNode:
+                    if (skinSprites.dataLockedNode != null) return skinSprites.dataLockedNode;
+                    break;
                 case CellType.BridgeNode:
                     if (skinSprites.bridgeNode != null) return skinSprites.bridgeNode;
                     break;
@@ -564,6 +568,7 @@ public class GridManager : MonoBehaviour
             bool hasSkinSprite = cellType switch
             {
                 CellType.DataNode => skinSprites.dataNode != null,
+                CellType.LockedDataNode => skinSprites.dataLockedNode != null,
                 CellType.BridgeNode => skinSprites.bridgeNode != null,
                 CellType.TargetNode => skinSprites.targetNode != null,
                 CellType.PortalNode => skinSprites.portalNode != null,
@@ -645,20 +650,54 @@ public class GridManager : MonoBehaviour
 
     private void ClearExistingGrid()
     {
-        if (cellObjects == null)
+        if (cellObjects != null)
         {
-            return;
-        }
-
-        for (int x = 0; x < cellObjects.GetLength(0); x++)
-        {
-            for (int y = 0; y < cellObjects.GetLength(1); y++)
+            int lenX = cellObjects.GetLength(0);
+            int lenY = cellObjects.GetLength(1);
+            for (int x = 0; x < lenX; x++)
             {
-                if (cellObjects[x, y] != null)
+                for (int y = 0; y < lenY; y++)
                 {
-                    Destroy(cellObjects[x, y]);
+                    GameObject cellObj = cellObjects[x, y];
+                    if (cellObj != null)
+                    {
+                        cellObj.SetActive(false);
+                        cellObj.transform.SetParent(null, false);
+                        Destroy(cellObj);
+                    }
                 }
             }
+        }
+
+        cellObjects = null;
+        cellRenderers = null;
+        gridData = null;
+
+        // Sahneye önceden gömülmüş veya yetim kalmış eski Cell_* nesnelerini anında etkisizleştirip temizle
+        for (int i = transform.childCount - 1; i >= 0; i--)
+        {
+            Transform child = transform.GetChild(i);
+            if (child == null)
+            {
+                continue;
+            }
+
+            if (child.name == BoardTrayObjectName
+                || (boardTrayRenderer != null && child == boardTrayRenderer.transform))
+            {
+                continue;
+            }
+
+            if (!child.name.StartsWith("Cell_", System.StringComparison.Ordinal)
+                && !child.TryGetComponent<GridCellPointerHandler>(out _))
+            {
+                continue;
+            }
+
+            GameObject orphanObj = child.gameObject;
+            orphanObj.SetActive(false);
+            child.SetParent(null, false);
+            Destroy(orphanObj);
         }
     }
 

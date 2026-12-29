@@ -59,12 +59,18 @@ public class EndScreenPresenter : MonoBehaviour
     [SerializeField] private Sprite timeoutEmblemSprite;
     [SerializeField] private Sprite starFilledSprite;
     [SerializeField] private Sprite starEmptySprite;
+    public Sprite StarFilledSprite => starFilledSprite;
+    public Sprite StarEmptySprite => starEmptySprite;
 
     [Header("Pofuduk 3B UI Sprite'ları (BoomLockPuffyUISetupTool ile atanır)")]
     [SerializeField] private Sprite btnPuffyEmerald;
     [SerializeField] private Sprite btnPuffyBlue;
     [SerializeField] private Sprite btnPuffyAmber;
     [SerializeField] private Sprite btnPuffyCoral;
+    public Sprite BtnPuffyEmeraldSprite => btnPuffyEmerald;
+    public Sprite BtnPuffyBlueSprite => btnPuffyBlue;
+    public Sprite BtnPuffyAmberSprite => btnPuffyAmber;
+    public Sprite BtnPuffyCoralSprite => btnPuffyCoral;
     [SerializeField] private Sprite hudPillPuffy;
     [SerializeField] private Sprite iconScoreGem;
     [SerializeField] private Sprite iconBestTrophy;
@@ -284,7 +290,14 @@ public class EndScreenPresenter : MonoBehaviour
 
         if (winBestValueText != null)
         {
-            winBestValueText.SetText("+{0}", coinsEarned);
+            if (coinsEarned > 0)
+            {
+                winBestValueText.SetText("+{0}", coinsEarned);
+            }
+            else
+            {
+                winBestValueText.SetText("0");
+            }
         }
 
         if (winTimeValueText != null)

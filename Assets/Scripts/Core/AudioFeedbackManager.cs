@@ -79,7 +79,19 @@ public class AudioFeedbackManager : MonoBehaviour
             return;
         }
 
-        // Uygulama öne döndüğünde iOS ses oturumunu ve haptic motorunu yeniden hazırla.
+        // Uygulama öne döndüğünde mobil ses oturumunu (arka plan müziği karışımı) ve haptic motorunu yeniden doğrula.
+        EnsurePlatformAudioSession();
+        HapticsManager.Prepare();
+    }
+
+    private void OnApplicationPause(bool pauseStatus)
+    {
+        if (pauseStatus)
+        {
+            return;
+        }
+
+        // Arka plandan dönüşte (resume) harici müziklerin kesilmemesi için ses oturumunu yeniden doğrula.
         EnsurePlatformAudioSession();
         HapticsManager.Prepare();
     }

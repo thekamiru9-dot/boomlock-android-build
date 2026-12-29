@@ -488,17 +488,38 @@ public class PauseMenuPresenter : MonoBehaviour
 
     private void OnRestartClicked()
     {
-        gameManager?.RestartCurrentLevel();
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.RequestRestartWithConfirm();
+        }
+        else
+        {
+            gameManager?.RestartCurrentLevel();
+        }
     }
 
     private void OnMapClicked()
     {
-        gameManager?.OpenLevelMap();
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.RequestLeaveToMapWithConfirm();
+        }
+        else
+        {
+            gameManager?.OpenLevelMap();
+        }
     }
 
     private void OnMainMenuClicked()
     {
-        gameManager?.ReturnToMainMenu();
+        if (GameUIManager.Instance != null)
+        {
+            GameUIManager.Instance.RequestLeaveToMainMenuWithConfirm();
+        }
+        else
+        {
+            gameManager?.ReturnToMainMenu();
+        }
     }
 
     private static void PlayLightHapticIfEnabled()

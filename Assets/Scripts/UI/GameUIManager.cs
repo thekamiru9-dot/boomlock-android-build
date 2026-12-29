@@ -8,6 +8,7 @@ using UnityEngine.UI;
 /// </summary>
 public class GameUIManager : MonoBehaviour
 {
+    public static GameUIManager Instance { get; private set; }
     [Header("Yönetici Referansı")]
     [SerializeField] private GameManager gameManager;
 
@@ -90,10 +91,28 @@ public class GameUIManager : MonoBehaviour
     [SerializeField] private Sprite packCoinsStack;
     [SerializeField] private Sprite packCoinsPouch;
     [SerializeField] private Sprite packCoinsChest;
+    [SerializeField] private Sprite startIconClose3d;
 
     public Sprite PackCoinsStackSprite => packCoinsStack;
     public Sprite PackCoinsPouchSprite => packCoinsPouch;
     public Sprite PackCoinsChestSprite => packCoinsChest;
+    public Sprite CloseButton3dSprite => ResolveCloseButton3dSprite();
+
+    /// <summary>
+    /// Harita veya oyun üstünde engelleyici bir modal pencere (Bölüm Başlat, Onay, Canlar/Mağaza vb.) açık mı?
+    /// </summary>
+    public bool IsAnyBlockingModalOpen =>
+        (levelStartModal != null && levelStartModal.IsVisible)
+        || (confirmModal != null && confirmModal.IsOpen)
+        || (outOfLivesModal != null && outOfLivesModal.IsOpen)
+        || (gameManager != null && gameManager.IsModalFrozen);
+
+    [Header("3B Öğretici El Varlıkları")]
+    [SerializeField] private Sprite tutorialHand3dSprite;
+    [SerializeField] private Sprite tutorialTapRingSprite;
+    [SerializeField] private Sprite tutorialSpeechBubbleSprite;
+    [SerializeField] private TMP_FontAsset tutorialPromptFont;
+    [SerializeField] private Vector2 tutorialHandTipUv = new Vector2(0.24f, 0.79f);
 
     [Header("Süre Renk Ayarları")]
     [SerializeField] private Color normalTimerColor = new Color(0.16f, 0.22f, 0.34f, 1f);
@@ -108,17 +127,30 @@ public class GameUIManager : MonoBehaviour
 
     private bool levelCompleteExtrasBuilt;
 
-    // Yenilenmiş giriş ekranı ve can sistemi sunucuları
+    // Yenilenmiş giriş ekranı, seviye başlangıç onay penceresi, ortak onay ve can sistemi sunucuları
     private bool hintAndStreakBuilt;
     private StartScreenPresenter startScreenPresenter;
     private OutOfLivesModalPresenter outOfLivesModal;
+    private LevelStartModalPresenter levelStartModal;
+    private ConfirmModalPresenter confirmModal;
+    private TutorialHandController tutorialHandController;
+    private LevelMapController subscribedLevelMapController;
     private bool isComboActive;
 
     private void Awake()
     {
+        Instance = this;
         if (gameManager == null)
         {
             gameManager = FindFirstObjectByType<GameManager>();
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
         }
     }
 
@@ -148,6 +180,7 @@ public class GameUIManager : MonoBehaviour
         if (mainMenuButton != null) mainMenuButton.onClick.AddListener(OnMainMenuClicked);
         if (soundToggleButton != null) soundToggleButton.onClick.AddListener(OnSoundToggleClicked);
         if (hapticsToggleButton != null) hapticsToggleButton.onClick.AddListener(OnHapticsToggleClicked);
+        EnsureLevelMapSubscription();
     }
 
     private void OnDisable()
@@ -176,6 +209,12 @@ public class GameUIManager : MonoBehaviour
         if (mainMenuButton != null) mainMenuButton.onClick.RemoveListener(OnMainMenuClicked);
         if (soundToggleButton != null) soundToggleButton.onClick.RemoveListener(OnSoundToggleClicked);
         if (hapticsToggleButton != null) hapticsToggleButton.onClick.RemoveListener(OnHapticsToggleClicked);
+
+        if (subscribedLevelMapController != null)
+        {
+            subscribedLevelMapController.OnLevelStartRequested -= HandleLevelStartRequested;
+            subscribedLevelMapController = null;
+        }
     }
 
     private void Start()
@@ -243,6 +282,7 @@ public class GameUIManager : MonoBehaviour
 
         if (startPanel != null) startPanel.SetActive(state == GameState.Ready);
         if (levelMapRoot != null) levelMapRoot.SetActive(state == GameState.LevelMap);
+        if (state != GameState.LevelMap) levelStartModal?.Hide(true);
         if (howToPlayPanel != null && state != GameState.Ready) howToPlayPanel.SetActive(false);
         if (pausePanel != null) pausePanel.SetActive(state == GameState.Paused);
         if (levelCompletePanel != null) levelCompletePanel.SetActive(state == GameState.LevelComplete);
@@ -371,9 +411,10 @@ public class GameUIManager : MonoBehaviour
             UpdateProjectedCoinsHud(seconds);
         }
 
-        inGameHudPresenter?.UpdateTimerUrgency(seconds, warningThresholdSeconds);
+        bool timerActive = gameManager == null || gameManager.HasStartedTimer;
+        inGameHudPresenter?.UpdateTimerUrgency(seconds, warningThresholdSeconds, timerActive);
 
-        bool isWarning = seconds <= warningThresholdSeconds;
+        bool isWarning = timerActive && seconds > 0f && seconds <= warningThresholdSeconds;
         if (!hasTimerColorState || isWarning != lastTimerWarningState)
         {
             hasTimerColorState = true;
@@ -407,7 +448,7 @@ public class GameUIManager : MonoBehaviour
         if (shownCoins != lastProjectedCoins)
         {
             lastProjectedCoins = shownCoins;
-            bestScoreText.text = $"+{shownCoins}";
+            bestScoreText.text = shownCoins > 0 ? $"+{shownCoins}" : "0";
         }
     }
 
@@ -475,7 +516,7 @@ public class GameUIManager : MonoBehaviour
 
     private void OnQuickRestartClicked()
     {
-        gameManager?.RestartCurrentLevel();
+        RequestRestartWithConfirm();
     }
 
     private void OnPauseClicked()
@@ -490,12 +531,12 @@ public class GameUIManager : MonoBehaviour
 
     private void OnPauseRestartClicked()
     {
-        gameManager?.RestartCurrentLevel();
+        RequestRestartWithConfirm();
     }
 
     private void OnMainMenuClicked()
     {
-        gameManager?.ReturnToMainMenu();
+        RequestLeaveToMainMenuWithConfirm();
     }
 
     private void OnSoundToggleClicked()
@@ -533,6 +574,7 @@ public class GameUIManager : MonoBehaviour
     {
         if (levelMapController != null && levelMapRoot != null)
         {
+            EnsureLevelMapSubscription();
             return;
         }
 
@@ -579,6 +621,25 @@ public class GameUIManager : MonoBehaviour
         levelMapController.ApplyMidgroundSprites(mapBiomeMidgrounds);
         levelMapController.ApplyPlanetaryMapAssets(mapPlanetaryAssets);
         levelMapController.ApplyStonePadSprites(stonePadUnlocked, stonePadCompleted, stonePadActive, stonePadLocked);
+        EnsureLevelMapSubscription();
+    }
+
+    private void EnsureLevelMapSubscription()
+    {
+        if (levelMapController == null)
+        {
+            return;
+        }
+
+        if (subscribedLevelMapController != levelMapController)
+        {
+            if (subscribedLevelMapController != null)
+            {
+                subscribedLevelMapController.OnLevelStartRequested -= HandleLevelStartRequested;
+            }
+            subscribedLevelMapController = levelMapController;
+            subscribedLevelMapController.OnLevelStartRequested += HandleLevelStartRequested;
+        }
     }
 
     /// <summary>
@@ -604,6 +665,50 @@ public class GameUIManager : MonoBehaviour
 
         // 3. Pofuduk Oyun İçi HUD sunucusunu uygula
         EnsureInGameHudPresenter(sharedFont);
+
+        // 4. 3B Akıllı Öğretici El kontrolcüsünü kur (karartmasız, dokunmayı asla engellemez)
+        EnsureTutorialHandController(sharedFont);
+    }
+
+    private void EnsureTutorialHandController(TMP_FontAsset sharedFont)
+    {
+        if (tutorialHandController == null)
+        {
+            tutorialHandController = GetComponent<TutorialHandController>();
+            if (tutorialHandController == null)
+            {
+                tutorialHandController = gameObject.AddComponent<TutorialHandController>();
+            }
+        }
+
+        Transform canvasParent = topHudRoot != null ? topHudRoot.transform.parent : transform;
+        BridgePuzzleManager bpm = FindFirstObjectByType<BridgePuzzleManager>();
+        GridManager grid = FindFirstObjectByType<GridManager>();
+
+        TMP_FontAsset promptFont = tutorialPromptFont != null ? tutorialPromptFont : sharedFont;
+#if UNITY_EDITOR
+        if (promptFont == sharedFont)
+        {
+            TMP_FontAsset fredoka = UnityEditor.AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/Fonts/Fredoka-Bold SDF.asset");
+            if (fredoka != null) promptFont = fredoka;
+        }
+        Sprite bubbleSprite = tutorialSpeechBubbleSprite != null
+            ? tutorialSpeechBubbleSprite
+            : UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/UI/Puffy/ui_tutorial_speech_bubble.png");
+#else
+        Sprite bubbleSprite = tutorialSpeechBubbleSprite;
+#endif
+
+        tutorialHandController.ConfigureAndBuild(
+            canvasParent,
+            gameManager,
+            bpm,
+            grid,
+            promptFont,
+            tutorialHand3dSprite,
+            tutorialTapRingSprite,
+            tutorialHandTipUv,
+            bubbleSprite);
     }
 
     private void EnsureEndScreenPresenter()
@@ -709,6 +814,8 @@ public class GameUIManager : MonoBehaviour
                 startIconStar3d,
                 startIconCheck3d);
 
+            startScreenPresenter.ApplyCloseButtonSprite(ResolveCloseButton3dSprite());
+
             startScreenPresenter.ConfigureAndBuild(
                 startPanel,
                 levelMapAssets,
@@ -733,6 +840,7 @@ public class GameUIManager : MonoBehaviour
             outOfLivesModal.ApplyHeartSprites(startIconHeartFull, startIconHeartEmpty, startIconHeartBroken);
             outOfLivesModal.ApplyCoinSprite(startIconCoin3d);
             outOfLivesModal.ApplyCoinPackSprites(packCoinsStack, packCoinsPouch, packCoinsChest);
+            outOfLivesModal.ApplyCloseButtonSprite(ResolveCloseButton3dSprite());
         }
 
         Canvas rootCanvas = GetComponentInParent<Canvas>();
@@ -740,8 +848,334 @@ public class GameUIManager : MonoBehaviour
         outOfLivesModal.ShowLivesTab(targetParent);
     }
 
+    private void HandleLevelStartRequested(int level)
+    {
+        if (gameManager == null || gameManager.CurrentState != GameState.LevelMap)
+        {
+            return;
+        }
+
+        EnsureLevelStartModal();
+
+        Canvas rootCanvas = GetComponentInParent<Canvas>();
+        Transform targetParent = rootCanvas != null ? rootCanvas.transform : transform;
+        levelStartModal.Show(targetParent, level);
+    }
+
+    private void HandleLevelStartConfirmed(int level)
+    {
+        gameManager?.StartLevel(level);
+    }
+
+    private void EnsureLevelStartModal()
+    {
+        if (levelStartModal == null)
+        {
+            levelStartModal = GetComponent<LevelStartModalPresenter>();
+            if (levelStartModal == null)
+            {
+                levelStartModal = gameObject.AddComponent<LevelStartModalPresenter>();
+            }
+        }
+
+        TMP_FontAsset sharedFont = levelMapAssets.fontAsset != null
+            ? levelMapAssets.fontAsset
+            : (levelCompleteText != null ? levelCompleteText.font : (scoreText != null ? scoreText.font : null));
+
+        Sprite cardSprite = endScreenPresenter != null ? endScreenPresenter.PopupCardSprite : null;
+        Sprite emeraldSprite = startPuffyEmerald != null ? startPuffyEmerald : levelMapAssets.btnEmeraldSprite;
+        Sprite starFilled = (endScreenPresenter != null && endScreenPresenter.StarFilledSprite != null)
+            ? endScreenPresenter.StarFilledSprite
+            : levelMapAssets.iconStarFilledSprite;
+        Sprite starEmpty = (endScreenPresenter != null && endScreenPresenter.StarEmptySprite != null)
+            ? endScreenPresenter.StarEmptySprite
+            : levelMapAssets.iconStarEmptySprite;
+        Sprite crystalSprite = ResolveCrystalIconSprite();
+
+        levelStartModal.Configure(
+            cardSprite,
+            emeraldSprite,
+            starFilled,
+            starEmpty,
+            crystalSprite,
+            sharedFont,
+            HandleLevelStartConfirmed);
+    }
+
+    private Sprite ResolveCloseButton3dSprite()
+    {
+        if (startIconClose3d != null)
+        {
+            return startIconClose3d;
+        }
+#if UNITY_EDITOR
+        return UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/UI/Puffy/ui_btn_close_3d.png");
+#else
+        return null;
+#endif
+    }
+
+    private Sprite ResolveCrystalIconSprite()
+    {
+        GridManager grid = FindFirstObjectByType<GridManager>();
+        if (grid != null && grid.DataNodeSprite != null)
+        {
+            return grid.DataNodeSprite;
+        }
+
+        if (CosmeticSkinSystem.TryGetSkinSprites("classic", out SkinSpriteSet classicSet) &&
+            classicSet.dataNode != null)
+        {
+            return classicSet.dataNode;
+        }
+
+#if UNITY_EDITOR
+        return UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_data.png");
+#else
+        return null;
+#endif
+    }
+
     private void RefreshDailyStreakUI()
     {
         startScreenPresenter?.Refresh();
+    }
+
+    /// <summary>
+    /// Ortak "Emin misin?" onay penceresini tüm diğer modalların üstünde açar.
+    /// </summary>
+    public bool ShowConfirmModal(ConfirmModalRequest request)
+    {
+        if (request == null)
+        {
+            return false;
+        }
+
+        EnsureConfirmModal();
+
+        Canvas rootCanvas = GetComponentInParent<Canvas>();
+        Transform targetParent = rootCanvas != null ? rootCanvas.transform : transform;
+        return confirmModal.TryShow(targetParent, request);
+    }
+
+    /// <summary>
+    /// Aktif oyundan (HUD R veya Duraklatma TEKRAR) yeniden başlatma onayı ister.
+    /// Onaylanırsa tam 1 Can düşülür ve bölüm sıfırlanır.
+    /// </summary>
+    public void RequestRestartWithConfirm()
+    {
+        if (gameManager == null)
+        {
+            return;
+        }
+
+        GameState state = gameManager.CurrentState;
+        if (state != GameState.Playing && state != GameState.Paused)
+        {
+            gameManager.RestartCurrentLevel();
+            return;
+        }
+
+        bool freezeGameplay = state == GameState.Playing;
+        bool freezeReleased = false;
+        if (freezeGameplay)
+        {
+            gameManager.PushModalFreeze();
+        }
+
+        void ReleaseFreezeOnce()
+        {
+            if (freezeGameplay && !freezeReleased)
+            {
+                freezeReleased = true;
+                gameManager?.PopModalFreeze();
+            }
+        }
+
+        bool shown = ShowConfirmModal(new ConfirmModalRequest
+        {
+            Title = "EMİN MİSİN?",
+            Message = "Mevcut bölüm sıfırlanacak.\nYeniden başlatmak istiyor musun?",
+            Callout = "1 Can kaybedeceksin!",
+            IsWarningCallout = true,
+            CalloutIcon = ConfirmCalloutIcon.BrokenHeart,
+            CancelLabel = "VAZGEÇ",
+            ConfirmLabel = "EVET",
+            Style = ConfirmModalStyle.Restart,
+            OnCancel = ReleaseFreezeOnce,
+            OnConfirm = () =>
+            {
+                ReleaseFreezeOnce();
+                LivesSystem.ConsumeLife();
+                gameManager?.RestartCurrentLevel();
+            }
+        });
+
+        if (!shown)
+        {
+            ReleaseFreezeOnce();
+        }
+    }
+
+    /// <summary>
+    /// Aktif oyundan (Duraklatma HARİTA) haritaya dönüş onayı ister.
+    /// Onaylanırsa tam 1 Can düşülür ve seviye haritasına dönülür.
+    /// </summary>
+    public void RequestLeaveToMapWithConfirm()
+    {
+        if (gameManager == null)
+        {
+            return;
+        }
+
+        GameState state = gameManager.CurrentState;
+        if (state != GameState.Playing && state != GameState.Paused)
+        {
+            gameManager.OpenLevelMap();
+            return;
+        }
+
+        bool freezeGameplay = state == GameState.Playing;
+        bool freezeReleased = false;
+        if (freezeGameplay)
+        {
+            gameManager.PushModalFreeze();
+        }
+
+        void ReleaseFreezeOnce()
+        {
+            if (freezeGameplay && !freezeReleased)
+            {
+                freezeReleased = true;
+                gameManager?.PopModalFreeze();
+            }
+        }
+
+        bool shown = ShowConfirmModal(new ConfirmModalRequest
+        {
+            Title = "EMİN MİSİN?",
+            Message = "Bölümdeki ilerlemen kaybolacak.\nHaritaya dönmek istiyor musun?",
+            Callout = "1 Can kaybedeceksin!",
+            IsWarningCallout = true,
+            CalloutIcon = ConfirmCalloutIcon.BrokenHeart,
+            CancelLabel = "VAZGEÇ",
+            ConfirmLabel = "EVET",
+            Style = ConfirmModalStyle.Leave,
+            OnCancel = ReleaseFreezeOnce,
+            OnConfirm = () =>
+            {
+                ReleaseFreezeOnce();
+                LivesSystem.ConsumeLife();
+                gameManager?.OpenLevelMap();
+            }
+        });
+
+        if (!shown)
+        {
+            ReleaseFreezeOnce();
+        }
+    }
+
+    /// <summary>
+    /// Aktif oyundan (Duraklatma MENÜ) ana menüye dönüş onayı ister.
+    /// Onaylanırsa tam 1 Can düşülür ve ana menüye dönülür.
+    /// </summary>
+    public void RequestLeaveToMainMenuWithConfirm()
+    {
+        if (gameManager == null)
+        {
+            return;
+        }
+
+        GameState state = gameManager.CurrentState;
+        if (state != GameState.Playing && state != GameState.Paused)
+        {
+            gameManager.ReturnToMainMenu();
+            return;
+        }
+
+        bool freezeGameplay = state == GameState.Playing;
+        bool freezeReleased = false;
+        if (freezeGameplay)
+        {
+            gameManager.PushModalFreeze();
+        }
+
+        void ReleaseFreezeOnce()
+        {
+            if (freezeGameplay && !freezeReleased)
+            {
+                freezeReleased = true;
+                gameManager?.PopModalFreeze();
+            }
+        }
+
+        bool shown = ShowConfirmModal(new ConfirmModalRequest
+        {
+            Title = "EMİN MİSİN?",
+            Message = "Bölümdeki ilerlemen kaybolacak.\nAna menüye dönmek istiyor musun?",
+            Callout = "1 Can kaybedeceksin!",
+            IsWarningCallout = true,
+            CalloutIcon = ConfirmCalloutIcon.BrokenHeart,
+            CancelLabel = "VAZGEÇ",
+            ConfirmLabel = "EVET",
+            Style = ConfirmModalStyle.Leave,
+            OnCancel = ReleaseFreezeOnce,
+            OnConfirm = () =>
+            {
+                ReleaseFreezeOnce();
+                LivesSystem.ConsumeLife();
+                gameManager?.ReturnToMainMenu();
+            }
+        });
+
+        if (!shown)
+        {
+            ReleaseFreezeOnce();
+        }
+    }
+
+    private void EnsureConfirmModal()
+    {
+        if (confirmModal == null)
+        {
+            confirmModal = GetComponent<ConfirmModalPresenter>();
+            if (confirmModal == null)
+            {
+                confirmModal = gameObject.AddComponent<ConfirmModalPresenter>();
+            }
+        }
+
+        TMP_FontAsset sharedFont = levelMapAssets.fontAsset != null
+            ? levelMapAssets.fontAsset
+            : (levelCompleteText != null ? levelCompleteText.font : (scoreText != null ? scoreText.font : null));
+
+        Sprite cardSprite = endScreenPresenter != null ? endScreenPresenter.PopupCardSprite : null;
+        Sprite emeraldSprite = startPuffyEmerald != null
+            ? startPuffyEmerald
+            : (endScreenPresenter != null && endScreenPresenter.BtnPuffyEmeraldSprite != null
+                ? endScreenPresenter.BtnPuffyEmeraldSprite
+                : levelMapAssets.btnEmeraldSprite);
+        Sprite blueSprite = startPuffyBlue != null
+            ? startPuffyBlue
+            : (endScreenPresenter != null && endScreenPresenter.BtnPuffyBlueSprite != null
+                ? endScreenPresenter.BtnPuffyBlueSprite
+                : levelMapAssets.btnBlueSprite);
+        Sprite amberSprite = startPuffyAmber != null
+            ? startPuffyAmber
+            : (endScreenPresenter != null && endScreenPresenter.BtnPuffyAmberSprite != null
+                ? endScreenPresenter.BtnPuffyAmberSprite
+                : levelMapAssets.btnAmberSprite);
+        Sprite coralSprite = endScreenPresenter != null ? endScreenPresenter.BtnPuffyCoralSprite : null;
+
+        confirmModal.Configure(
+            cardSprite,
+            emeraldSprite,
+            blueSprite,
+            amberSprite,
+            coralSprite,
+            startIconHeartBroken,
+            startIconCoin3d,
+            sharedFont);
     }
 }

@@ -14,6 +14,7 @@ public static class BoomLockSkinsSetupTool
     private const string SkinsRootPath = "Assets/Sprites/Skins";
 
     private const string ClassicDataPath = "Assets/Sprites/Generated/spr_node_data.png";
+    private const string ClassicDataLockedPath = "Assets/Sprites/Generated/spr_node_data_locked.png";
     private const string ClassicBridgePath = "Assets/Sprites/Generated/spr_node_bridge.png";
     private const string ClassicTargetPath = "Assets/Sprites/Generated/spr_node_target.png";
     private const string ClassicPortalPath = "Assets/Sprites/Generated/spr_node_portal.png";
@@ -108,6 +109,7 @@ public static class BoomLockSkinsSetupTool
         SerializedProperty classicElem = entriesProp.GetArrayElementAtIndex(0);
         classicElem.FindPropertyRelative("id").stringValue = "classic";
         wiredSpriteCount += AssignSprite(classicElem, "dataNode", ClassicDataPath);
+        wiredSpriteCount += AssignSprite(classicElem, "dataLockedNode", ClassicDataLockedPath);
         wiredSpriteCount += AssignSprite(classicElem, "bridgeNode", ClassicBridgePath);
         wiredSpriteCount += AssignSprite(classicElem, "targetNode", ClassicTargetPath);
         wiredSpriteCount += AssignSprite(classicElem, "portalNode", ClassicPortalPath);
@@ -122,11 +124,13 @@ public static class BoomLockSkinsSetupTool
             elem.FindPropertyRelative("id").stringValue = map.skinId;
 
             Sprite dataSprite = FindRoleSprite(folderPath, "data");
+            Sprite dataLockedSprite = FindRoleSprite(folderPath, "data_locked");
             Sprite bridgeSprite = FindRoleSprite(folderPath, "bridge");
             Sprite targetSprite = FindRoleSprite(folderPath, "target");
             Sprite portalSprite = FindRoleSprite(folderPath, "portal");
 
             wiredSpriteCount += SetSpriteProperty(elem, "dataNode", dataSprite);
+            wiredSpriteCount += SetSpriteProperty(elem, "dataLockedNode", dataLockedSprite);
             wiredSpriteCount += SetSpriteProperty(elem, "bridgeNode", bridgeSprite);
             wiredSpriteCount += SetSpriteProperty(elem, "targetNode", targetSprite);
             wiredSpriteCount += SetSpriteProperty(elem, "portalNode", portalSprite);
@@ -138,7 +142,7 @@ public static class BoomLockSkinsSetupTool
 
         Debug.Log(
             $"[BoomLockSkinsSetupTool] Tamamlandı. Yapılandırılan PNG: {configuredPngCount}, " +
-            $"Bağlanan sprite: {wiredSpriteCount}/{totalEntries * 4}. " +
+            $"Bağlanan sprite: {wiredSpriteCount}/{totalEntries * 5}. " +
             $"Hedef obje: {presenter.gameObject.name}. Sahne kirli (dirty) olarak işaretlendi.");
 
         return true;
@@ -187,6 +191,18 @@ public static class BoomLockSkinsSetupTool
         if (!importer.alphaIsTransparency)
         {
             importer.alphaIsTransparency = true;
+            changed = true;
+        }
+
+        if (importer.filterMode != FilterMode.Bilinear)
+        {
+            importer.filterMode = FilterMode.Bilinear;
+            changed = true;
+        }
+
+        if (importer.wrapMode != TextureWrapMode.Clamp)
+        {
+            importer.wrapMode = TextureWrapMode.Clamp;
             changed = true;
         }
 

@@ -219,6 +219,11 @@ public class BridgePuzzleManager : MonoBehaviour
     public event Action<Vector2Int, int, bool> OnDataNodeDestroyed;
 
     /// <summary>
+    /// Oyuncu tahtada gerçek bir hamle/sürükleme/etkileşim başlattığında tetiklenir (ilk hamlede süre başlatma).
+    /// </summary>
+    public event Action OnPlayerBoardAction;
+
+    /// <summary>
     /// Buzul kabuklu bir LockedDataNode ilk vuruşta kırılıp normal DataNode'a dönüştüğünde tetiklenir.
     /// </summary>
     public event Action<Vector2Int> OnLockedDataCracked;
@@ -234,12 +239,28 @@ public class BridgePuzzleManager : MonoBehaviour
     public event Action<string> OnHintMessage;
 
     /// <summary>
+    /// Köprü bir kareye hareketini tamamladığında tetiklenir (öğretici adım güncellemesi).
+    /// </summary>
+    public event Action OnBridgeMoved;
+
+    /// <summary>
+    /// Köprü bir portaldan eşleştirilmiş çıkış portalına ışınlandığında tetiklenir.
+    /// </summary>
+    public event Action OnPortalWarped;
+
+    /// <summary>
     /// Oyuncu bir süre bonusu karesinin (+10 sn) üzerine gittiğinde tetiklenir.
     /// </summary>
     public event Action<Vector2Int, float> OnTimeBonusCollected;
 
     public bool IsAnimating => isAnimating;
+    public bool IsDragging => isDraggingBridge || isDraggingData;
     public bool IsInputEnabled => isInputEnabled;
+    public Vector2Int BridgePosition => bridgePosition;
+    public Vector2Int TargetPosition => targetPosition;
+    public bool HasPortalPair => hasPortalPair;
+    public Vector2Int PortalPosA => portalPosA;
+    public Vector2Int PortalPosB => portalPosB;
     public int RemainingDataNodeCount => dataNodePositions.Count;
     public int ActiveTimeBonusCount => timeBonusPositions.Count;
     public int TimeBonusesSpawnedThisLevel => timeBonusesSpawnedThisLevel;
@@ -296,6 +317,427 @@ public class BridgePuzzleManager : MonoBehaviour
                 SetBridgeSelected(false);
             }
         }
+    }
+
+    /// <summary>
+    /// Öğretici el için mevcut tahta durumundan geçerli ve yasal en iyi yönlendirme adımını hesaplar.
+    /// </summary>
+    public bool TryGetTutorialStep(int level, out bool isTap, out Vector2Int fromCell, out Vector2Int toCell)
+    {
+        isTap = false;
+        fromCell = bridgePosition;
+        toCell = bridgePosition;
+
+        if (gridManager == null || isPuzzleCompleted)
+        {
+            return false;
+        }
+
+        // Seviye 48: Portal öğreticisi (köprüden en yakın ulaşılabilir açık portala doğru yasal adım)
+        if (level == 48 && hasPortalPair)
+        {
+            return TryFindPortalTutorialStep(out fromCell, out toCell);
+        }
+
+        bool preferLocked = (level == 18);
+
+        // 1. Hali hazırda hedefe fırlatmaya hazır (köprüye komşu + 3'lü hizalı) bir kristal varsa -> TAP
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool requireLocked = preferLocked && pass == 0;
+            for (int i = 0; i < dataNodePositions.Count; i++)
+            {
+                Vector2Int pos = dataNodePositions[i];
+                if (!gridManager.IsValidPosition(pos))
+                {
+                    continue;
+                }
+
+                CellType type = gridManager.GetCellType(pos);
+                if (requireLocked && type != CellType.LockedDataNode)
+                {
+                    continue;
+                }
+
+                if (!IsDataNodeActive(pos))
+                {
+                    continue;
+                }
+
+                PreviewPullPath(pos, out bool reachesTarget, out _);
+                if (reachesTarget)
+                {
+                    isTap = true;
+                    fromCell = pos;
+                    toCell = pos;
+                    return true;
+                }
+            }
+
+            if (!preferLocked)
+            {
+                break;
+            }
+        }
+
+        // 2. Köprüyü 1 hamlede 3'lü hiza kuran geçerli boş kareye sürükle -> DRAG
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool requireLocked = preferLocked && pass == 0;
+            int bestDist = int.MaxValue;
+            Vector2Int bestDest = new Vector2Int(-1, -1);
+
+            for (int i = 0; i < dataNodePositions.Count; i++)
+            {
+                Vector2Int dataPos = dataNodePositions[i];
+                if (!gridManager.IsValidPosition(dataPos))
+                {
+                    continue;
+                }
+
+                if (requireLocked && gridManager.GetCellType(dataPos) != CellType.LockedDataNode)
+                {
+                    continue;
+                }
+
+                int dx = targetPosition.x - dataPos.x;
+                int dy = targetPosition.y - dataPos.y;
+                bool alignedLine = (dx == 0 && dy != 0) || (dy == 0 && dx != 0) || (Mathf.Abs(dx) == Mathf.Abs(dy) && dx != 0);
+                if (!alignedLine)
+                {
+                    continue;
+                }
+
+                Vector2Int stepDir = new Vector2Int(
+                    dx == 0 ? 0 : (dx > 0 ? 1 : -1),
+                    dy == 0 ? 0 : (dy > 0 ? 1 : -1));
+                Vector2Int idealBridge = dataPos + stepDir;
+                if (idealBridge == targetPosition || !CanMoveBridgeTo(idealBridge))
+                {
+                    continue;
+                }
+
+                // idealBridge ile targetPosition arasında engel (Pillar/Hazard/Data) yoksa geçerli 3'lü hiza
+                bool pathClear = true;
+                Vector2Int cursor = idealBridge + stepDir;
+                while (cursor != targetPosition)
+                {
+                    if (!gridManager.IsValidPosition(cursor))
+                    {
+                        pathClear = false;
+                        break;
+                    }
+
+                    CellType ct = gridManager.GetCellType(cursor);
+                    if (ct != CellType.Empty && ct != CellType.TimeBonusNode && ct != CellType.PortalNode)
+                    {
+                        pathClear = false;
+                        break;
+                    }
+                    cursor += stepDir;
+                }
+
+                if (pathClear)
+                {
+                    int dist = ManhattanDistance(bridgePosition, idealBridge);
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestDest = idealBridge;
+                    }
+                }
+            }
+
+            if (bestDest.x >= 0)
+            {
+                isTap = false;
+                fromCell = bridgePosition;
+                toCell = bestDest;
+                return true;
+            }
+
+            if (!preferLocked)
+            {
+                break;
+            }
+        }
+
+        // 2b. Akıllı takas hizalama: Doğrudan hedefle hizalı olmayan kristal için hedefle hizalı bir komşu kareye
+        // köprüyü götür veya köprü zaten o karedeyse kristale dokunup takas ettir!
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool requireLocked = preferLocked && pass == 0;
+            int bestSwapDist = int.MaxValue;
+            Vector2Int bestSwapCell = new Vector2Int(-1, -1);
+            Vector2Int bestSwapData = new Vector2Int(-1, -1);
+
+            for (int i = 0; i < dataNodePositions.Count; i++)
+            {
+                Vector2Int dataPos = dataNodePositions[i];
+                if (!gridManager.IsValidPosition(dataPos))
+                {
+                    continue;
+                }
+
+                if (requireLocked && gridManager.GetCellType(dataPos) != CellType.LockedDataNode)
+                {
+                    continue;
+                }
+
+                // 8 yönlü komşular arasında hedefle (en az 2 adım mesafede) temiz 3'lü hiza kuran kareyi bul
+                for (int ox = -1; ox <= 1; ox++)
+                {
+                    for (int oy = -1; oy <= 1; oy++)
+                    {
+                        if (ox == 0 && oy == 0) continue;
+                        Vector2Int swapCell = new Vector2Int(dataPos.x + ox, dataPos.y + oy);
+                        if (!gridManager.IsValidPosition(swapCell) || swapCell == targetPosition)
+                        {
+                            continue;
+                        }
+
+                        if (!IsValidLaunchOriginForTarget(swapCell, dataPos))
+                        {
+                            continue;
+                        }
+
+                        // Köprü zaten bu takas karesindeyse doğrudan kristale dokunup takas yap!
+                        if (swapCell == bridgePosition)
+                        {
+                            isTap = true;
+                            fromCell = dataPos;
+                            toCell = dataPos;
+                            return true;
+                        }
+
+                        if (CanMoveBridgeTo(swapCell))
+                        {
+                            int dist = ManhattanDistance(bridgePosition, swapCell);
+                            if (dist < bestSwapDist)
+                            {
+                                bestSwapDist = dist;
+                                bestSwapCell = swapCell;
+                                bestSwapData = dataPos;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (bestSwapCell.x >= 0)
+            {
+                isTap = false;
+                fromCell = bridgePosition;
+                toCell = bestSwapCell;
+                return true;
+            }
+
+            if (!preferLocked)
+            {
+                break;
+            }
+        }
+
+        // 3. Yedek: Köprüyü ilk hedef kristale (veya kilitli kristale) yaklaştıran en iyi geçerli kareye yönlendir
+        Vector2Int focusData = new Vector2Int(-1, -1);
+        for (int i = 0; i < dataNodePositions.Count; i++)
+        {
+            Vector2Int p = dataNodePositions[i];
+            if (preferLocked && gridManager.GetCellType(p) == CellType.LockedDataNode)
+            {
+                focusData = p;
+                break;
+            }
+            if (focusData.x < 0)
+            {
+                focusData = p;
+            }
+        }
+
+        if (focusData.x >= 0)
+        {
+            if (IsDataNodeActive(focusData))
+            {
+                isTap = true;
+                fromCell = focusData;
+                toCell = focusData;
+                return true;
+            }
+
+            int bestDist = int.MaxValue;
+            Vector2Int bestMove = new Vector2Int(-1, -1);
+            for (int x = 0; x < gridManager.Width; x++)
+            {
+                for (int y = 0; y < gridManager.Height; y++)
+                {
+                    Vector2Int cand = new Vector2Int(x, y);
+                    if (!CanMoveBridgeTo(cand))
+                    {
+                        continue;
+                    }
+                    int d = ManhattanDistance(cand, focusData);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        bestMove = cand;
+                    }
+                }
+            }
+
+            if (bestMove.x >= 0)
+            {
+                isTap = false;
+                fromCell = bridgePosition;
+                toCell = bestMove;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsValidLaunchOriginForTarget(Vector2Int candidateDataPos, Vector2Int ignoreCurrentDataPos)
+    {
+        int dx = targetPosition.x - candidateDataPos.x;
+        int dy = targetPosition.y - candidateDataPos.y;
+        bool alignedLine = (dx == 0 && dy != 0) || (dy == 0 && dx != 0) || (Mathf.Abs(dx) == Mathf.Abs(dy) && dx != 0);
+        if (!alignedLine)
+        {
+            return false;
+        }
+
+        int chebyshev = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+        if (chebyshev < 2)
+        {
+            // Hedefin hemen bitişiğinde köprüyü araya sokacak yer yoktur
+            return false;
+        }
+
+        Vector2Int stepDir = new Vector2Int(
+            dx == 0 ? 0 : (dx > 0 ? 1 : -1),
+            dy == 0 ? 0 : (dy > 0 ? 1 : -1));
+        Vector2Int cursor = candidateDataPos + stepDir;
+        while (cursor != targetPosition)
+        {
+            if (!gridManager.IsValidPosition(cursor))
+            {
+                return false;
+            }
+
+            if (cursor != ignoreCurrentDataPos && cursor != bridgePosition)
+            {
+                CellType ct = gridManager.GetCellType(cursor);
+                if (ct != CellType.Empty && ct != CellType.TimeBonusNode && ct != CellType.PortalNode)
+                {
+                    return false;
+                }
+            }
+            cursor += stepDir;
+        }
+
+        return true;
+    }
+
+    private bool TryFindPortalTutorialStep(out Vector2Int fromCell, out Vector2Int toCell)
+    {
+        fromCell = bridgePosition;
+        toCell = bridgePosition;
+
+        Vector2Int targetPortal = new Vector2Int(-1, -1);
+        int bestDirectDist = int.MaxValue;
+
+        // Doğrudan ulaşılabilen açık bir portal varsa doğrudan ona yönlendir
+        Vector2Int[] portals = { portalPosA, portalPosB };
+        for (int i = 0; i < portals.Length; i++)
+        {
+            Vector2Int p = portals[i];
+            if (!gridManager.IsValidPosition(p) || gridManager.GetCellType(p) != CellType.PortalNode)
+            {
+                continue;
+            }
+
+            if (CanMoveBridgeTo(p))
+            {
+                int d = ManhattanDistance(bridgePosition, p);
+                if (d < bestDirectDist)
+                {
+                    bestDirectDist = d;
+                    targetPortal = p;
+                }
+            }
+        }
+
+        if (targetPortal.x >= 0)
+        {
+            toCell = targetPortal;
+            return true;
+        }
+
+        // Adım adım (adjacentOnly) modunda en yakın açık portala giden ilk yasal adımı BFS ile bul
+        int w = gridManager.Width;
+        int h = gridManager.Height;
+        bool[,] visited = new bool[w, h];
+        Vector2Int[,] parent = new Vector2Int[w, h];
+        Queue<Vector2Int> queue = new Queue<Vector2Int>(w * h);
+        visited[bridgePosition.x, bridgePosition.y] = true;
+        parent[bridgePosition.x, bridgePosition.y] = new Vector2Int(-1, -1);
+        queue.Enqueue(bridgePosition);
+
+        Vector2Int[] dirs =
+        {
+            new Vector2Int(1, 0), new Vector2Int(-1, 0),
+            new Vector2Int(0, 1), new Vector2Int(0, -1)
+        };
+
+        Vector2Int foundPortal = new Vector2Int(-1, -1);
+        while (queue.Count > 0)
+        {
+            Vector2Int cur = queue.Dequeue();
+            if (cur != bridgePosition && gridManager.GetCellType(cur) == CellType.PortalNode)
+            {
+                foundPortal = cur;
+                break;
+            }
+
+            for (int d = 0; d < dirs.Length; d++)
+            {
+                Vector2Int nxt = cur + dirs[d];
+                if (!gridManager.IsValidPosition(nxt) || visited[nxt.x, nxt.y])
+                {
+                    continue;
+                }
+
+                CellType ct = gridManager.GetCellType(nxt);
+                if (ct != CellType.Empty && ct != CellType.TimeBonusNode && ct != CellType.PortalNode)
+                {
+                    continue;
+                }
+
+                visited[nxt.x, nxt.y] = true;
+                parent[nxt.x, nxt.y] = cur;
+                queue.Enqueue(nxt);
+            }
+        }
+
+        if (foundPortal.x < 0)
+        {
+            return false;
+        }
+
+        // İlk adımı bul (parent == bridgePosition)
+        Vector2Int step = foundPortal;
+        while (parent[step.x, step.y] != bridgePosition && parent[step.x, step.y].x >= 0)
+        {
+            step = parent[step.x, step.y];
+        }
+
+        if (CanMoveBridgeTo(step))
+        {
+            toCell = step;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -780,6 +1222,7 @@ public class BridgePuzzleManager : MonoBehaviour
                 1.10f);
             SetCellDragAlpha(startPos, 0.50f);
             UpdateHoveredHintCell(startPos);
+            OnPlayerBoardAction?.Invoke();
             return true;
         }
 
@@ -806,6 +1249,7 @@ public class BridgePuzzleManager : MonoBehaviour
             {
                 SetLockedOverlayVisibleAt(startPos, false);
             }
+            OnPlayerBoardAction?.Invoke();
             return true;
         }
 
@@ -1034,6 +1478,11 @@ public class BridgePuzzleManager : MonoBehaviour
 
     private IEnumerator MoveBridgeRoutine(Vector2Int destinationPos, bool isPortalWarpStep = false)
     {
+        if (!isPortalWarpStep)
+        {
+            OnPlayerBoardAction?.Invoke();
+        }
+
         isAnimating = true;
         StopActivePulse();
         AudioFeedbackManager.Instance?.PlayBridgeMove();
@@ -1152,6 +1601,7 @@ public class BridgePuzzleManager : MonoBehaviour
 
                 if (exitCellObj != null) exitCellObj.transform.localScale = new Vector3(cellSize, cellSize, 1f);
                 ResetBridgeArrowsScale();
+                OnPortalWarped?.Invoke();
             }
             else
             {
@@ -1162,6 +1612,7 @@ public class BridgePuzzleManager : MonoBehaviour
 
         isAnimating = false;
         RefreshVisualStates();
+        OnBridgeMoved?.Invoke();
         PlayBridgePop(bridgePosition);
         // Süre bonusu varsa başarı titreşimi OnTimeBonusCollected üzerinden çalacağı için çakıştırma.
         if (!landedOnPortal && (!collectedTimeBonus || gameManager == null) && CanPlayHaptic())
@@ -1198,6 +1649,7 @@ public class BridgePuzzleManager : MonoBehaviour
             yield break;
         }
 
+        OnPlayerBoardAction?.Invoke();
         isAnimating = true;
         StopActivePulse();
 
@@ -1428,6 +1880,7 @@ public class BridgePuzzleManager : MonoBehaviour
         if (swapWithBridge)
         {
             RefreshVisualStates();
+            OnBridgeMoved?.Invoke();
             PlayBridgePop(bridgePosition);
             // Takas tamamlandığında orta şiddette tok yerleşim titreşimi ver.
             if (CanPlayHaptic())
@@ -2199,6 +2652,7 @@ public class BridgePuzzleManager : MonoBehaviour
         }
 
         nextHazardTriggerTime = Time.unscaledTime + hazardTriggerCooldown;
+        OnPlayerBoardAction?.Invoke();
         AudioFeedbackManager.Instance?.PlayHazardHit();
         Vector3 worldPos = gridManager.GridToWorldPosition(hazardPos);
         float penalty = LevelProgressionData.GetConfig(currentLevelIndex).hazardPenalty;
@@ -4226,7 +4680,7 @@ public class BridgePuzzleManager : MonoBehaviour
                 yield break;
             }
 
-            if (gameManager == null || gameManager.CurrentState == GameState.Playing)
+            if (gameManager == null || (gameManager.CurrentState == GameState.Playing && gameManager.HasStartedTimer))
             {
                 elapsed += Time.deltaTime;
             }

@@ -17,6 +17,7 @@ public class CosmeticShopPresenter : MonoBehaviour
     {
         public string id;
         public Sprite dataNode;
+        public Sprite dataLockedNode;
         public Sprite bridgeNode;
         public Sprite targetNode;
         public Sprite portalNode;
@@ -305,12 +306,16 @@ public class CosmeticShopPresenter : MonoBehaviour
         CosmeticSkinSystem.OnSkinChanged -= HandleExternalStateChanged;
     }
 
+    public bool IsOpen => modalRoot != null && modalRoot.activeInHierarchy;
+
     private void Update()
     {
         if (modalRoot == null || !modalRoot.activeInHierarchy)
         {
             return;
         }
+
+        LevelMapController.ApplyMouseWheelToScrollRect(shopScrollRect, 145f);
 
         float dt = Time.unscaledDeltaTime;
 
@@ -547,7 +552,8 @@ public class CosmeticShopPresenter : MonoBehaviour
                 entry.dataNode,
                 entry.bridgeNode,
                 entry.targetNode,
-                entry.portalNode);
+                entry.portalNode,
+                entry.dataLockedNode);
         }
     }
 
@@ -617,30 +623,73 @@ public class CosmeticShopPresenter : MonoBehaviour
                 return;
             }
 
-            if (CosmeticSkinSystem.TryPurchase(skinId))
+            if (GameUIManager.Instance != null)
             {
-                AudioFeedbackManager.Instance?.PlayTimeBonus();
-                HapticsManager.PlaySuccess();
-
-                bool equipped = CosmeticSkinSystem.GetActiveSkinId() == skinId;
-
-                ShowFeedback(
-                    equipped
-                        ? view.skinName + " satın alındı ve kuşanıldı."
-                        : view.skinName + " satın alındı. Şimdi kuşanabilirsin.",
-                    true);
+                string capturedSkinId = skinId;
+                string capturedName = view.skinName;
+                int capturedPrice = view.price;
+                GameUIManager.Instance.ShowConfirmModal(new ConfirmModalRequest
+                {
+                    Title = "EMİN MİSİN?",
+                    Message = $"\"{capturedName}\" kostümü için\n{FormatPrisms(capturedPrice)} harcamak istiyor musun?",
+                    Callout = FormatPrisms(capturedPrice),
+                    IsWarningCallout = false,
+                    CalloutIcon = ConfirmCalloutIcon.PrismCoin,
+                    CancelLabel = "VAZGEÇ",
+                    ConfirmLabel = "SATIN AL",
+                    Style = ConfirmModalStyle.Purchase,
+                    OnConfirm = () => ExecuteSkinPurchase(capturedSkinId, capturedName, capturedPrice)
+                });
+                return;
             }
-            else
-            {
-                HapticsManager.PlayWarning();
-                ShowFeedback("Satın alma tamamlanamadı. Tekrar dene.", false);
-            }
+
+            ExecuteSkinPurchase(skinId, view.skinName, view.price);
         }
         finally
         {
             isHandlingAction = false;
             Refresh();
         }
+    }
+
+    private void ExecuteSkinPurchase(string skinId, string skinName, int expectedPrice)
+    {
+        if (CosmeticSkinSystem.IsOwned(skinId))
+        {
+            Refresh();
+            return;
+        }
+
+        int coins = DailyRewardSystem.GetPrismCoins();
+        if (coins < expectedPrice)
+        {
+            int missing = expectedPrice - coins;
+            HapticsManager.PlayWarning();
+            ShowFeedback("Bu kostüm için " + FormatPrisms(missing) + " daha gerekli.", false);
+            Refresh();
+            return;
+        }
+
+        if (CosmeticSkinSystem.TryPurchase(skinId))
+        {
+            AudioFeedbackManager.Instance?.PlayTimeBonus();
+            HapticsManager.PlaySuccess();
+
+            bool equipped = CosmeticSkinSystem.GetActiveSkinId() == skinId;
+
+            ShowFeedback(
+                equipped
+                    ? skinName + " satın alındı ve kuşanıldı."
+                    : skinName + " satın alındı. Şimdi kuşanabilirsin.",
+                true);
+        }
+        else
+        {
+            HapticsManager.PlayWarning();
+            ShowFeedback("Satın alma tamamlanamadı. Tekrar dene.", false);
+        }
+
+        Refresh();
     }
 
     private void UpdateOpeningAnimation(float dt)
@@ -1270,6 +1319,40 @@ public class CosmeticShopPresenter : MonoBehaviour
             new Vector2(iconSize, iconSize));
     }
 
+    private Sprite closeButton3dSprite;
+    private Image closeButtonFaceImage;
+    private GameObject closeButtonFallbackDepth;
+    private GameObject closeButtonFallbackLabel;
+
+    public void ApplyCloseButtonSprite(Sprite close3d)
+    {
+        if (close3d != null)
+        {
+            closeButton3dSprite = close3d;
+        }
+
+        if (closeButtonFaceImage != null && closeButton3dSprite != null)
+        {
+            closeButtonFaceImage.sprite = closeButton3dSprite;
+            closeButtonFaceImage.type = Image.Type.Simple;
+            closeButtonFaceImage.preserveAspect = true;
+            closeButtonFaceImage.color = Color.white;
+            if (closeButtonFallbackDepth != null) closeButtonFallbackDepth.SetActive(false);
+            if (closeButtonFallbackLabel != null) closeButtonFallbackLabel.SetActive(false);
+        }
+    }
+
+    private Sprite ResolveCloseButtonSprite()
+    {
+        if (closeButton3dSprite != null) return closeButton3dSprite;
+        if (GameUIManager.Instance != null && GameUIManager.Instance.CloseButton3dSprite != null)
+        {
+            closeButton3dSprite = GameUIManager.Instance.CloseButton3dSprite;
+            return closeButton3dSprite;
+        }
+        return null;
+    }
+
     private void BuildCloseButton(RectTransform parent)
     {
         RectTransform root = CreateRect("CloseButton", parent);
@@ -1278,8 +1361,8 @@ public class CosmeticShopPresenter : MonoBehaviour
             root,
             TopRight,
             TopRight,
-            new Vector2(-27f, -25f),
-            new Vector2(98f, 98f));
+            new Vector2(-24f, -22f),
+            new Vector2(104f, 104f));
 
         Image hitArea = root.gameObject.AddComponent<Image>();
         hitArea.color = Color.clear;
@@ -1289,51 +1372,40 @@ public class CosmeticShopPresenter : MonoBehaviour
             "CloseShadow",
             root,
             softShadowSprite,
-            new Color(0.30f, 0.065f, 0.115f, 0.32f));
+            new Color(0.30f, 0.065f, 0.115f, 0.28f));
 
         SetFixedRect(
             shadow.rectTransform,
             Center,
             Center,
-            new Vector2(0f, -9f),
-            new Vector2(116f, 108f));
+            new Vector2(0f, -7f),
+            new Vector2(114f, 110f));
+
+        Sprite close3d = ResolveCloseButtonSprite();
+        bool has3dClose = close3d != null;
 
         Image depth = CreateImage(
             "CoralDepth",
             root,
             circleSprite,
             CoralDepth);
-
         StretchFull(depth.rectTransform, 5f, 5f, 2f, 8f);
+        closeButtonFallbackDepth = depth.gameObject;
+        closeButtonFallbackDepth.SetActive(!has3dClose);
 
         Image face = CreateImage(
             "CoralFace",
             root,
-            puffyCoralSprite != null ? puffyCoralSprite : ceramicCircleSprite,
-            puffyCoralSprite != null ? Color.white : Coral);
+            has3dClose ? close3d : ceramicCircleSprite,
+            has3dClose ? Color.white : Coral);
 
         face.type = Image.Type.Simple;
         face.preserveAspect = true;
-        StretchFull(face.rectTransform, 5f, 5f, 7f, 3f);
-
-        if (puffyCoralSprite == null)
-        {
-            Image gloss = CreateImage(
-                "CoralGloss",
-                root,
-                softShadowSprite,
-                new Color(1f, 0.83f, 0.80f, 0.40f));
-
-            SetFixedRect(
-                gloss.rectTransform,
-                Center,
-                Center,
-                new Vector2(-5f, 24f),
-                new Vector2(64f, 28f));
-        }
+        StretchFull(face.rectTransform, 2f, 2f, 2f, 2f);
+        closeButtonFaceImage = face;
 
         Button closeButton = root.gameObject.AddComponent<Button>();
-        closeButton.targetGraphic = face;
+        closeButton.targetGraphic = hitArea;
         closeButton.transition = Selectable.Transition.None;
         closeButton.navigation = NoNavigation();
         closeButton.onClick.AddListener(CloseShop);
@@ -1350,8 +1422,9 @@ public class CosmeticShopPresenter : MonoBehaviour
             TextAlignmentOptions.Center);
 
         StretchFull(closeLabel.rectTransform, 3f, 3f, 8f, 0f);
-
         BlockBlastButtonLabelStyle.ApplyCrispShadow(closeLabel);
+        closeButtonFallbackLabel = closeLabel.gameObject;
+        closeButtonFallbackLabel.SetActive(!has3dClose);
     }
 
     private void BuildSkinScrollFeed(RectTransform parent)
@@ -1371,7 +1444,7 @@ public class CosmeticShopPresenter : MonoBehaviour
         shopScrollRect.elasticity = 0.085f;
         shopScrollRect.inertia = true;
         shopScrollRect.decelerationRate = 0.135f;
-        shopScrollRect.scrollSensitivity = 44f;
+        shopScrollRect.scrollSensitivity = 0f;
 
         RectTransform viewport = CreateRect("Viewport", scrollRoot);
         StretchFull(viewport);

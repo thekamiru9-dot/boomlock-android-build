@@ -138,6 +138,16 @@ public class StartScreenPresenter : MonoBehaviour
     private Texture2D livesHeartTex;
     private Sprite livesHeartSprite;
     private Sprite heartFullSprite;
+    private Sprite closeButton3dSprite;
+
+    public void ApplyCloseButtonSprite(Sprite close3d)
+    {
+        if (close3d != null)
+        {
+            closeButton3dSprite = close3d;
+        }
+        cosmeticShop?.ApplyCloseButtonSprite(closeButton3dSprite);
+    }
     private Sprite heartEmptySprite;
     private Sprite heartBrokenSprite;
     [SerializeField] private Sprite iconCheck3dSprite;
@@ -701,6 +711,7 @@ public class StartScreenPresenter : MonoBehaviour
         {
             cosmeticShop = startPanelRef.AddComponent<CosmeticShopPresenter>();
         }
+        cosmeticShop.ApplyCloseButtonSprite(closeButton3dSprite);
         cosmeticShop.ConfigureAndBuild(startPanelRef, visualAssets);
     }
 
@@ -872,6 +883,7 @@ public class StartScreenPresenter : MonoBehaviour
         modal.ApplyHeartSprites(heartFullSprite, heartEmptySprite, heartBrokenSprite);
         modal.ApplyCoinSprite(iconCoin3dSprite);
         modal.ApplyCoinPackSprites(uiMgr.PackCoinsStackSprite, uiMgr.PackCoinsPouchSprite, uiMgr.PackCoinsChestSprite);
+        modal.ApplyCloseButtonSprite(closeButton3dSprite != null ? closeButton3dSprite : uiMgr.CloseButton3dSprite);
 
         Canvas rootCanvas = uiMgr.GetComponentInParent<Canvas>();
         Transform targetParent = rootCanvas != null ? rootCanvas.transform : uiMgr.transform;
@@ -1364,28 +1376,42 @@ public class StartScreenPresenter : MonoBehaviour
             BuildGiftIcon("GiftFallback", giftWrap, Vector2.zero, Vector2.one);
         }
 
-        RectTransform closeRect = CreateRect("CloseButton", cardBody, new Vector2(0.846f, 0.885f), new Vector2(0.952f, 0.96916f), Vector2.zero, Vector2.zero);
+        RectTransform closeRect = CreateRect("CloseButton", cardBody, new Vector2(0.840f, 0.880f), new Vector2(0.954f, 0.972f), Vector2.zero, Vector2.zero);
+
+        Sprite close3d = closeButton3dSprite != null
+            ? closeButton3dSprite
+            : (GameUIManager.Instance != null ? GameUIManager.Instance.CloseButton3dSprite : null);
 
         Image closeHit = closeRect.gameObject.AddComponent<Image>();
-        closeHit.sprite = circleSprite;
-        closeHit.color = new Color(0.76f, 0.20f, 0.20f, 1f);
         closeHit.raycastTarget = true;
 
-        CreateDailyRewardCircle("CoralLip", closeRect, new Vector2(0f, 0.025f), new Vector2(1f, 1.025f), new Color(0.90f, 0.27f, 0.26f, 1f));
-        CreateDailyRewardCircle("CoralFace", closeRect, new Vector2(0.012f, 0.064f), new Vector2(0.988f, 1.04f), CoralAccent);
-        CreateDailyRewardCircle("CoralGlow", closeRect, new Vector2(0.075f, 0.48f), new Vector2(0.925f, 0.987f), new Color(1f, 0.78f, 0.72f, 0.19f));
-        CreateDailyRewardCircle("GlossHighlight", closeRect, new Vector2(0.19f, 0.795f), new Vector2(0.61f, 0.915f), new Color(1f, 1f, 1f, 0.29f));
+        if (close3d != null)
+        {
+            closeHit.sprite = close3d;
+            closeHit.type = Image.Type.Simple;
+            closeHit.preserveAspect = true;
+            closeHit.color = Color.white;
+        }
+        else
+        {
+            closeHit.sprite = circleSprite;
+            closeHit.color = new Color(0.76f, 0.20f, 0.20f, 1f);
+            CreateDailyRewardCircle("CoralLip", closeRect, new Vector2(0f, 0.025f), new Vector2(1f, 1.025f), new Color(0.90f, 0.27f, 0.26f, 1f));
+            CreateDailyRewardCircle("CoralFace", closeRect, new Vector2(0.012f, 0.064f), new Vector2(0.988f, 1.04f), CoralAccent);
+            CreateDailyRewardCircle("CoralGlow", closeRect, new Vector2(0.075f, 0.48f), new Vector2(0.925f, 0.987f), new Color(1f, 0.78f, 0.72f, 0.19f));
+            CreateDailyRewardCircle("GlossHighlight", closeRect, new Vector2(0.19f, 0.795f), new Vector2(0.61f, 0.915f), new Color(1f, 1f, 1f, 0.29f));
+
+            TextMeshProUGUI closeTxt = CreateText("X", closeRect, "X", 47, Color.white, TextAlignmentOptions.Center, FontStyles.Bold, 24f, 49f);
+            StretchRect(closeTxt.rectTransform, new Vector2(0.08f, 0.105f), new Vector2(0.92f, 0.995f));
+            closeTxt.raycastTarget = false;
+            BlockBlastButtonLabelStyle.ApplyCrispShadow(closeTxt);
+        }
 
         Button closeBtn = closeRect.gameObject.AddComponent<Button>();
         closeBtn.targetGraphic = closeHit;
         closeBtn.transition = Selectable.Transition.None;
         closeBtn.onClick.AddListener(CloseDailyModal);
         closeRect.gameObject.AddComponent<ButtonPressBounce>();
-
-        TextMeshProUGUI closeTxt = CreateText("X", closeRect, "X", 47, Color.white, TextAlignmentOptions.Center, FontStyles.Bold, 24f, 49f);
-        StretchRect(closeTxt.rectTransform, new Vector2(0.08f, 0.105f), new Vector2(0.92f, 0.995f));
-        closeTxt.raycastTarget = false;
-        BlockBlastButtonLabelStyle.ApplyCrispShadow(closeTxt);
 
         RectTransform devCoinsRect = CreateRoundedPanel("DevAddCoinsButton", cardBody, new Vector2(0.054f, 0.902f), new Vector2(0.202f, 0.956f), AmberGold, new Color(1f, 0.94f, 0.73f, 0.95f), 2.5f, false);
 

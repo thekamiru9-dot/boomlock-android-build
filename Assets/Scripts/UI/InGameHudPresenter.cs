@@ -37,6 +37,7 @@ public class InGameHudPresenter : MonoBehaviour
     private Sprite lowTimeVignetteSprite;
     private bool isGameplayActive;
     private float currentRemainingSeconds = 99f;
+    private bool isTimerRunning;
     private float currentWarningThreshold = 10f;
     private float heartbeatEnvelope;
     private float heartbeatPhase;
@@ -71,7 +72,7 @@ public class InGameHudPresenter : MonoBehaviour
             return;
         }
 
-        bool shouldPulse = isGameplayActive && isTimerWarningActive && currentRemainingSeconds > 0f;
+        bool shouldPulse = isGameplayActive && isTimerRunning && isTimerWarningActive && currentRemainingSeconds > 0f;
         float targetEnvelope = shouldPulse ? 1f : 0f;
 
         if (!shouldPulse && heartbeatEnvelope <= 0.001f)
@@ -238,11 +239,17 @@ public class InGameHudPresenter : MonoBehaviour
 
     /// <summary>
     /// Kalan saniyeye göre kenar kırmızı kalp atışı yoğunluğunu ve hızını besler.
+    /// Süre henüz ilk hamleyle başlamadıysa kenar uyarısı sessizce kapalı kalır.
     /// </summary>
-    public void UpdateTimerUrgency(float remainingSeconds, float warningThreshold)
+    public void UpdateTimerUrgency(float remainingSeconds, float warningThreshold, bool timerRunning = true)
     {
         currentRemainingSeconds = Mathf.Max(0f, remainingSeconds);
         currentWarningThreshold = Mathf.Max(1f, warningThreshold);
+        isTimerRunning = timerRunning;
+        if (!isTimerRunning)
+        {
+            ResetLowTimeVignetteImmediate();
+        }
     }
 
     /// <summary>

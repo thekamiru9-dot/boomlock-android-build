@@ -593,6 +593,8 @@ public class LevelMapPlanetaryTerrain : MonoBehaviour
     private const float UnifiedWorldPanelHeight = 1600f;
 
     private readonly List<GameObject> worldPanelObjects = new List<GameObject>(16);
+    private readonly List<RectTransform> worldPanelRects = new List<RectTransform>(16);
+    private float lastSyncedPanelWidth = -1f;
 
     public int ValidUnifiedPanelCount
     {
@@ -763,6 +765,34 @@ public class LevelMapPlanetaryTerrain : MonoBehaviour
         if (contentParent != null)
         {
             BuildLayers(contentParent, overlayParent);
+        }
+    }
+
+    /// <summary>
+    /// Geniş ekran/tablet oranlarında sağdan ve soldan arka plan boşluğu oluşmaması için
+    /// 16 panelli bütünleşik haritanın yatay genişliğini görünüm alanına göre kilitler (Y koordinatları değişmez, sıfır GC).
+    /// </summary>
+    public void SyncPanelWidthToViewport(float viewportWidth)
+    {
+        if (worldPanelRects.Count == 0 || viewportWidth <= 10f)
+        {
+            return;
+        }
+
+        float targetWidth = Mathf.Max(UnifiedWorldPanelWidth, viewportWidth + 24f);
+        if (Mathf.Abs(targetWidth - lastSyncedPanelWidth) <= 0.5f)
+        {
+            return;
+        }
+
+        lastSyncedPanelWidth = targetWidth;
+        for (int i = 0; i < worldPanelRects.Count; i++)
+        {
+            RectTransform rt = worldPanelRects[i];
+            if (rt != null)
+            {
+                rt.sizeDelta = new Vector2(targetWidth, UnifiedWorldPanelHeight);
+            }
         }
     }
 
@@ -1156,6 +1186,8 @@ public class LevelMapPlanetaryTerrain : MonoBehaviour
         if (HasUnifiedWorldPanels)
         {
             worldPanelObjects.Clear();
+            worldPanelRects.Clear();
+            lastSyncedPanelWidth = -1f;
             int panelCount = ValidUnifiedPanelCount;
             bool isFullWorld = panelCount >= 16;
             // Tek parça bütünleşik 3B Blender dünyasından 1:1 kilitli, ek-izsiz izometrik paneller.
@@ -1251,6 +1283,7 @@ public class LevelMapPlanetaryTerrain : MonoBehaviour
         PlanetaryTerrainStripGraphic strip = rt.gameObject.AddComponent<PlanetaryTerrainStripGraphic>();
         strip.Configure(panelSprite, 0f, topFade, false, Color.white, panelIndex < 2 ? MeadowFallbackTint : GlacierFallbackTint);
         worldPanelObjects.Add(rt.gameObject);
+        worldPanelRects.Add(rt);
         ActiveTerrainStripCount++;
     }
 
@@ -1751,6 +1784,9 @@ public class LevelMapPlanetaryTerrain : MonoBehaviour
         roadGraphic = null;
         domeGraphic = null;
         props.Clear();
+        worldPanelObjects.Clear();
+        worldPanelRects.Clear();
+        lastSyncedPanelWidth = -1f;
         System.Array.Clear(sparkles, 0, sparkles.Length);
         ActiveTerrainStripCount = 0;
         PlacedBiome0PropCount = 0;

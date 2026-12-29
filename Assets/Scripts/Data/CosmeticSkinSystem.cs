@@ -3,20 +3,22 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Tek bir kozmetik temaya ait 4 temel 3D düğüm sprite'ını taşır.
+/// Tek bir kozmetik temaya ait 5 temel 3D düğüm sprite'ını taşır
+/// (Veri, Kilitli/Kabuklu Veri, Köprü, Hedef, Portal).
 /// </summary>
 public struct SkinSpriteSet
 {
     public Sprite dataNode;
+    public Sprite dataLockedNode;
     public Sprite bridgeNode;
     public Sprite targetNode;
     public Sprite portalNode;
 
     public bool HasAnySprite =>
-        dataNode != null || bridgeNode != null || targetNode != null || portalNode != null;
+        dataNode != null || dataLockedNode != null || bridgeNode != null || targetNode != null || portalNode != null;
 
     public bool HasAllSprites =>
-        dataNode != null && bridgeNode != null && targetNode != null && portalNode != null;
+        dataNode != null && dataLockedNode != null && bridgeNode != null && targetNode != null && portalNode != null;
 }
 
 /// <summary>
@@ -171,13 +173,14 @@ public static class CosmeticSkinSystem
     }
 
     /// <summary>
-    /// Verilen tema kimliği için 4 düğüm sprite'ını doğrudan kayıt defterine ekler.
+    /// Verilen tema kimliği için 3D düğüm sprite'larını doğrudan kayıt defterine ekler.
     /// </summary>
-    public static void RegisterPack(string id, Sprite data, Sprite bridge, Sprite target, Sprite portal)
+    public static void RegisterPack(string id, Sprite data, Sprite bridge, Sprite target, Sprite portal, Sprite dataLocked = null)
     {
         RegisterSkinSprites(id, new SkinSpriteSet
         {
             dataNode = data,
+            dataLockedNode = dataLocked,
             bridgeNode = bridge,
             targetNode = target,
             portalNode = portal
@@ -344,6 +347,7 @@ public static class CosmeticSkinSystem
         if (skinId == "classic")
         {
             sprites.dataNode = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_data.png");
+            sprites.dataLockedNode = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_data_locked.png");
             sprites.bridgeNode = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_bridge.png");
             sprites.targetNode = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_target.png");
             sprites.portalNode = UnityEditor.AssetDatabase.LoadAssetAtPath<Sprite>("Assets/Sprites/Generated/spr_node_portal.png");
@@ -371,6 +375,7 @@ public static class CosmeticSkinSystem
 
         string basePath = "Assets/Sprites/Skins/" + folderName;
         sprites.dataNode = LoadFirstMatchingSprite(basePath, "data");
+        sprites.dataLockedNode = LoadFirstMatchingSprite(basePath, "data_locked");
         sprites.bridgeNode = LoadFirstMatchingSprite(basePath, "bridge");
         sprites.targetNode = LoadFirstMatchingSprite(basePath, "target");
         sprites.portalNode = LoadFirstMatchingSprite(basePath, "portal");
